@@ -90,7 +90,7 @@ priv fn intr_family(row: blood.intrinsics.IntrinsicId) -> IntrFamily {
         | blood.intrinsics.IntrinsicId.RtSlicePtr | blood.intrinsics.IntrinsicId.RtSliceMutAt | blood.intrinsics.IntrinsicId.RtBindBorrow
         | .VolatileLoadAt | .VolatileStoreAt
         | .ForkOpen | .ForkSeal | .ForkReadToken | .ForkPublish | .ForkDropBox => .Rt
-        blood.intrinsics.IntrinsicId.AtomicAddr | blood.intrinsics.IntrinsicId.AtomicCompareExchange
+        blood.intrinsics.IntrinsicId.AtomicAddr | .PlaceAddr | blood.intrinsics.IntrinsicId.AtomicCompareExchange
         | blood.intrinsics.IntrinsicId.AtomicCompareExchangeAt
         | blood.intrinsics.IntrinsicId.AtomicFence | blood.intrinsics.IntrinsicId.AtomicFetchAdd
         | blood.intrinsics.IntrinsicId.AtomicFetchAddAt | blood.intrinsics.IntrinsicId.AtomicFetchAnd

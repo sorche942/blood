@@ -482,7 +482,7 @@ priv fn check_call_or_intrinsic_op(ctx: CheckBodyCtx, cur: StateCursor, id: bloo
                             let ti = blood.Ordinal.index(param.ty)
                             let by_val = flow_by_value(ctx.g, ctx.domains, param.ty) || (ti < ctx.domains.type_own.len() && ctx.domains.type_own[ti].may_be_value_nominal)
                             if param.binder == blood.Binder.View && by_val {
-                                out.diags.push(CheckDiag { code: blood.Code.InvalidIntrinsicSignature, site: ctx.g.op_site(id), why: Why.Ceiling { text: "@intrinsic(\"atomic_addr\") cannot take the address of a by-value read parameter; pass it `mut` for caller-backed storage, or wrap the state in a non-`Copy` `@interior_mut` type" } })
+                                out.diags.push(CheckDiag { code: blood.Code.InvalidIntrinsicSignature, site: ctx.g.op_site(id), why: Why.Ceiling { text: "cannot take the address of a by-value read parameter, whose storage ends with this call; copy it into a `let` to address the copy, pass it `mut` for caller-backed storage, or wrap the state in a non-`Copy` `@interior_mut` type" } })
                             }
                         }
                     }

@@ -192,7 +192,7 @@ priv fn surface_tail_kind(t: blood.Surface, id: blood.SurfaceExprId, whole: str)
                 if surface_same_span_idx(t, cur, body.index()) { cur = body.index() } else { break }
             }
             blood.SurfaceExprKind.Call { callee, args, .. } => {
-                if args.len() > 0u64 && (synthetic_call_surface(t, callee) || has_trailing_closure_byte_idx(t, cur, whole, '|')) {
+                if args.len() > 0u64 && (blood.synthetic_std_callee(t, callee) || has_trailing_closure_byte_idx(t, cur, whole, '|')) {
                     cur = args[args.len() - 1u64].value.index()
                 } else {
                     break

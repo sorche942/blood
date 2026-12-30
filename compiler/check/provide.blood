@@ -102,8 +102,19 @@ priv fn reach_require_for(env: Env, s: State, w: Wiring, service: blood.SlotPath
         if w.in_plain_fn {
             fail reject(at, blood.Code.ServiceWiring, closure_service_wiring_args(env, s, service))
         }
+        if callee is .Some(row) && row_takes_address(env, row) {
+            fail reject(at, .ServiceWiring, [.Word("`&` makes a raw C pointer, which needs `std.Unsafe`. To lend a value to a Blood call, pass it plain, `f(x)`, or as `f(mut x)` to let the call change it. For a pointer, write `needs { std.Unsafe }` here or `provide` it at the root, in a package that declares `ffi`")])
+        }
         fail reject(at, blood.Code.ServiceWiring, missing_service_wiring_args(env, service))
     }
+}
+
+/// Whether `row` is what `&x` or `&mut x` calls. A reader from Rust or C writes those to lend a
+/// value, so telling them only which capability is missing would send them the wrong way.
+priv fn row_takes_address(env: Env, row: u32) -> bool {
+    if row.to_u64() >= env.sigs.names.len() { return false }
+    let name = env.sigs.names[row.to_u64()]
+    std_name_is(name, "std.ffi.Ptr.of", false) || std_name_is(name, "std.ffi.MutPtr.of", false)
 }
 
 /// Which `ReachBlock` kinds `reach_attained` enforces at one provider slot.

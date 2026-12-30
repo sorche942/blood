@@ -89,6 +89,78 @@ test "Ptr.from_raw and add are typed address arithmetic in T's stride" {
     }
 }
 
+@derive(Copy)
+priv struct PtrNode { tag: u32, at: std.ffi.Ptr<PtrPair>, tail: u64 }
+
+@derive(Copy)
+priv struct PtrPair { a: u32, b: [u64; 3] }
+
+@inline(never)
+priv fn ptr_follow(p: std.ffi.Ptr<PtrNode>) -> u64 needs { std.Unsafe } {
+    let node = p.read()
+    let pair = node.at.read()
+    node.tail + pair.a.to_u64() + pair.b[2]
+}
+
+/// The pair's last written use is the store into `node`, so its slot must outlive that use.
+@inline(never)
+priv fn ptr_chain(n: u32) -> u64 needs { std.Unsafe } {
+    let pair = PtrPair { a: n, b: [1, 2, 3] }
+    let node = PtrNode { tag: 1, at: std.ffi.Ptr.of(pair), tail: 100 }
+    let noise: [u64; 16] = [n.to_u64(); 16]
+    ptr_follow(std.ffi.Ptr.of(node)) + noise[7]
+}
+
+@inline(never)
+priv fn ptr_late_store(n: u64) -> u64 needs { std.Unsafe } {
+    let x = 0u64
+    let p = std.ffi.Ptr.of(x)
+    x = n
+    p.read()
+}
+
+/// `i` is known to be 3 until a write nothing names changes it, so the index is checked afresh.
+@inline(never)
+priv fn ptr_stale_fact(n: u64) -> u64 needs { std.Unsafe } {
+    let xs: [u64; 4] = [1, 2, 3, 4]
+    let i = 0u64
+    let p = std.ffi.MutPtr.of(mut i)
+    i = 3
+    p.write(n)
+    if i < 4 { xs[i] } else { 1000 + i }
+}
+
+priv fn ptr_bump(mut v: u64) needs { std.Unsafe } { std.ffi.MutPtr.of(mut v).write(v + 1) }
+
+test "Ptr.of addresses a value in place, and its storage outlives its last named use" {
+    provide { std.Unsafe } {
+        assert ptr_chain(5) == 113
+        assert ptr_late_store(12) == 12
+        let pair = PtrPair { a: 7, b: [10, 11, 12] }
+        assert std.ffi.Ptr.of(pair.a).read() == 7 && std.ffi.Ptr.of(pair.b[1]).read_at(1) == 12
+        assert std.ffi.Ptr.of(pair.b).raw() == std.ffi.Ptr.of(pair.b[0]).raw()
+        let v: Vec<u64> = [1, 2, 3]
+        let s = v[0..v.len()]
+        let last = std.ffi.Ptr.of(s[0]).read_at(2)
+        // Naming `v` again keeps its buffer until the read is done: a pointer does not.
+        assert last == v[2]
+    }
+}
+
+test "MutPtr.of writes through to the value, and nothing known before the write survives it" {
+    provide { std.Unsafe } {
+        let x = 1u64
+        let p = std.ffi.MutPtr.of(mut x)
+        p.write(99)
+        assert x == 99
+        x = 5
+        assert p.read() == 5
+        ptr_bump(mut x)
+        assert x == 6
+        assert ptr_stale_fact(1) == 2 && ptr_stale_fact(50) == 1050
+    }
+}
+
 test "Ptr.byte_add and MutPtr.byte_add advance by raw bytes including on zero-sized T" {
     provide { std.Unsafe } {
         let p = std.ffi.Ptr.from_raw<u64>(4096u64)

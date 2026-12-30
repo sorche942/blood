@@ -449,7 +449,7 @@ priv fn intrinsic_xfer(id: blood.intrinsics.IntrinsicId) -> IntrinsicXfer {
         | .SimdMulQ15 | .SimdWrappingMulQ15 | .SimdMulQ15Add | .SimdMulQ15Sub
         | .SimdSatUsmadd | .SimdPermute | .SimdAesRound | .SimdPermute2 | .SimdExpand => IntrinsicXfer.Clear
         // Atomics and park/wake return raw addresses, scalars, or unit; none propagate tracked loans.
-        .AtomicAddr | .AtomicFence | .AtomicCompareExchange | .AtomicCompareExchangeAt | .AtomicFetchAdd | .AtomicFetchAddAt | .AtomicFetchAnd
+        .AtomicAddr | .PlaceAddr | .AtomicFence | .AtomicCompareExchange | .AtomicCompareExchangeAt | .AtomicFetchAdd | .AtomicFetchAddAt | .AtomicFetchAnd
         | .AtomicFetchAndAt | .AtomicFetchOr | .AtomicFetchOrAt | .AtomicFetchSub | .AtomicFetchSubAt | .AtomicLoad | .AtomicLoadAt | .AtomicStore
         | .AtomicStoreAt | .AtomicSwap | .AtomicSwapAt | .ParkU32 | .WakeAllU32 | .WakeOneU32 => IntrinsicXfer.Clear
         // Buffer/slice/string/crypto ops returning owned values, lengths, bytes, bools, or unit (in-place swaps stay in-slot).

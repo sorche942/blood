@@ -14,6 +14,7 @@
 - Buffers free after last use even if C holds ptr; pin: `defer keep(v)` (`fn keep<T>(_v: T) {}`).
 - `std.ffi.CStr`: NUL-terminated `const char *`; `c"..."` static; `from_str`/`from_bytes` need `std.mem.Arena`, fail `std.Malformed` on NUL.
 - `fails { std.os.Errno }`: `< 0` fails with errno.
+- `&x`/`&mut x` (`Ptr.of(x)`/`MutPtr.of(mut x)`): `Ptr<T>`/`MutPtr<T>` to a `Copy` local, field, `mut` param, array or slice element in place, for pointers inside structs (`Info { app: &app }`). Needs `std.Unsafe`; dies with its block. `Vec`: slice first, then `&s[i]`, and pin the `Vec`. `CStr`: point at `c.as_ptr()`, not `c`.
 - `std.ffi.{Ptr, MutPtr}`: `from_raw`/`read`/`write`/arith need `std.Unsafe` (local `ffi`); `raw`/`null`/`is_null` don't. `CSize.from_u64`/`to_u64`.
 - Direct `std.ffi.CFn<fn(...) -> R>` calls: `fp(args...)`, `(vtbl.f)(args...)`, `arr[i](args...)` for a closed, non-failing C-ABI `fn` (`0` traps; wasm32 also traps if `> std.u32.MAX`). Gated by `std.Unsafe` alone (local `ffi` pkg, `std`, or compiler; never fetched deps), with no `"@indirect"` in `ffi.symbols`, matching `Ptr.read`/`MutPtr.write`/`CFn.from_raw`.
 - `@indirect fn op(fp: u64, p: T) -> R`: no `= "sym"` or varargs; calls `fp` (`0` traps; wasm32 also traps if `fp > std.u32.MAX`). Still requires exact `"@indirect"` in `ffi.symbols` (not matched by `*`) alongside `std.Unsafe`. Provide beside or inside `std.Unsafe`: `provide { std.Unsafe, S } { ... }` (local `ffi`: root pkg's `main` matching manifest `entry` when set, test, or needs-free non-`signal_safe` export).
