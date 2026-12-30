@@ -94,7 +94,7 @@ fn atomic_surface(t: blood.Surface, id: blood.SurfaceExprId, whole: str) -> bool
     if idx >= t.exprs.len() { return false }
     if has_trailing_pipe_closure(t, id, whole) { return false }
     match t.exprs[idx].kind {
-        blood.SurfaceExprKind.Call { callee, .. } => !synthetic_call_surface(t, callee)
+        blood.SurfaceExprKind.Call { callee, .. } => !blood.synthetic_std_callee(t, callee)
         blood.SurfaceExprKind.Lit { .. } | blood.SurfaceExprKind.Format { .. } | blood.SurfaceExprKind.TaggedFormat { .. } | blood.SurfaceExprKind.Path { .. } | blood.SurfaceExprKind.Pinned { .. }
         | blood.SurfaceExprKind.Field { .. } | blood.SurfaceExprKind.DotCall { .. } | blood.SurfaceExprKind.Index { .. }
         | blood.SurfaceExprKind.ByteSlice { .. } | blood.SurfaceExprKind.Applied { .. } | blood.SurfaceExprKind.Splice { .. } | blood.SurfaceExprKind.Construct { .. }

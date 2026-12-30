@@ -235,6 +235,43 @@ test "expr parses call conventions, dot and index chains, and signed literals" {
     }, _ => assert false };
 }
 
+/// `src` as one `&` or `&mut` call: the pointer type its zero-width `std.ffi.<T>.of` head names,
+/// and its operand.
+priv fn addr_of(src: str) -> (str, SurfaceArg, Surface) fails { Rejected } {
+    let (t, id) = expr_fixture(src)?
+    let .Call { callee, args, .. } = t.exprs[id.index()].kind else { fail parse_gap(0, "not a call") }
+    if !synthetic_std_callee(t, callee) || synthetic_range_callee(t, callee) || args.len() != 1 { fail parse_gap(0, "not an address-of") }
+    let .Field { base, name: "of" } = t.exprs[callee.index()].kind else { fail parse_gap(0, "not `of`") }
+    let .Field { name, .. } = t.exprs[base.index()].kind else { fail parse_gap(0, "no pointer type") }
+    let ptr = name.clone()
+    let arg = args[0]
+    (ptr, arg, t)
+}
+
+test "prefix & addresses one postfix chain and &mut borrows it mut" {
+    let (ptr, arg, t) = addr_of("&a.b[i]")?
+    assert ptr == "Ptr" && arg.binder is .View && t.exprs[arg.value.index()].kind is .Index
+    let (mptr, marg, mt) = addr_of("&mut a.b")?
+    assert mptr == "MutPtr" && marg.binder is .Mut && mt.exprs[marg.value.index()].kind is .Field
+    // Infix `&` keeps its meaning and its level, before a prefix one and after a spaced newline.
+    for src in ["a & b", "a & &b", "a\n & b", "&a == b", "&a is .X || c"] {
+        let (bt, id) = expr_fixture(src)?
+        assert bt.exprs[id.index()].kind is .Binary
+    }
+    let (pt, pid) = expr_fixture("(&x).raw()")?
+    assert pt.exprs[pid.index()].kind is .DotCall
+}
+
+test "a newline before a tight & starts the next item, and & needs one operand" {
+    let (t, id) = expr_fixture("f(x\n&y\n&mut z)")?
+    let .Call { args, .. } = t.exprs[id.index()].kind else { assert false; return }
+    assert args.len() == 3
+    assert expr_reject_at("&")? == 1
+    assert expr_reject_at("f(&, x)")? == 3
+    assert expr_reject_at("& &x")? == 2
+    assert !expr_accepts("&&x")
+}
+
 test "expr leaves newline tight minus and new call groups for the next item" {
     let (t, id) = expr_fixture("f(x\n-y\nz\n- w\n(q))")?
     match t.exprs[id.index()].kind {

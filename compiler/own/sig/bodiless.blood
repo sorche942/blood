@@ -25,7 +25,8 @@ priv fn sg_seal(move reads: Vec<Vec<blood.ParamPath>>, move changes: Vec<Vec<blo
 
 /// Whether an intrinsic operand is `AtomicAddr` called with a `mut` place (`str_slot_addr(mut s)`
 /// or a `mut` struct wrapper): `ROW_ATOMIC_ADDR` declares `Slot.BufRead` (`Binder.View`), so
-/// `vals.blood` preserves `Binder.Mut` on the operand's `UseSite` instead.
+/// `vals.blood` preserves `Binder.Mut` on the operand's `UseSite` instead. `PlaceAddr` never gets
+/// here: the checker writes it as `AtomicAddr`.
 priv fn intrinsic_arg_is_mut(g: blood.cfg.Cfg, row: blood.intrinsics.IntrinsicId, arg: blood.cfg.Arg) -> bool {
     row is blood.intrinsics.IntrinsicId.AtomicAddr
         && arg is blood.cfg.Arg.Site { site }

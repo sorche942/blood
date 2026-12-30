@@ -2,9 +2,9 @@
 ///
 /// `Ptr<T>` is the `const T *` a lent view crosses as and `MutPtr<T>` the `T *` C writes
 /// through. Each is one word with a `priv` field, so no integer mints one in `Realm.User`: the
-/// only pointers are `Ptr.null`/`MutPtr.null` and the ones C hands back. Both are
-/// `@repr(transparent)` handles, so they cross as C's own `ptr` and `Option` of one as the
-/// nullable `ptr` C writes `NULL` for.
+/// only pointers are `Ptr.null`/`MutPtr.null`, `&place`/`&mut place`, and the ones C hands back.
+/// Both are `@repr(transparent)` handles, so they cross as C's own `ptr` and `Option` of one as
+/// the nullable `ptr` C writes `NULL` for.
 ///
 /// On wasm32 an ordinary Blood handle holds a `u64`. In a `@repr(C)` struct or union,
 /// each pointer occupies four bytes, including in fixed arrays. Reads zero-extend;
@@ -12,8 +12,8 @@
 /// borrowing it by reference. Use a null handle for a nullable C field: Blood's
 /// tagged `Option` cannot cross inside a C record.
 ///
-/// Reading, writing, stepping and minting one from an address (`read`, `write`, `add`,
-/// `byte_add`, `from_raw`) need `needs { std.Unsafe }`: Blood cannot check that the address is live, aligned
+/// Reading, writing, stepping and minting one from a value or an address (`read`, `write`, `add`,
+/// `byte_add`, `of`, `from_raw`) need `needs { std.Unsafe }`: Blood cannot check that the address is live, aligned
 /// or holds a `T`. Only std, the compiler and a local package that declares
 /// `ffi: .Some { .. }` may hold `std.Unsafe` (Decision D4): one of that package's roots writes
 /// `provide { std.Unsafe } { .. }` and hands it on through `needs`. A pure package and every
@@ -28,6 +28,16 @@ pub struct Ptr<T> { priv addr: u64 }
 @derive(Copy)
 @repr(transparent)
 pub struct MutPtr<T> { priv addr: u64 }
+
+/// The address of `place` itself: `&place` is this call, and `&mut place` is `MutPtr.of`.
+///
+/// `place` is a local, a parameter held by reference, a field or an array or slice element,
+/// addressed where it already is and never copied, so a temporary is refused. The pointer is good
+/// while that storage is: to the end of a local's block, or for as long as a slice's buffer lives
+/// (which is freed after its owner's last use, pointer or not). Nothing tracks it past this call,
+/// which is what `std.Unsafe` buys.
+pub fn Ptr.of<T: std.Copy>(place: T) -> Ptr<T> needs { std.Unsafe } = @intrinsic("place_addr");
+pub fn MutPtr.of<T: std.Copy>(mut place: T) -> MutPtr<T> needs { std.Unsafe } = @intrinsic("place_addr");
 
 /// The null pointer, for a table or an out-parameter filled whole.
 pub fn Ptr.null<T>() -> Ptr<T> { Ptr { addr: 0u64 } }

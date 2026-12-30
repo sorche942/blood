@@ -497,12 +497,12 @@ priv fn dbg_shadowed(mut c: Ctx, scope: Scope, at: blood.TextSpan) -> bool {
 }
 
 /// Whether `callee` is a parsed field expression invoked as a value. Qualified names still need
-/// lookup, parser-synthesized `std.iter` range heads stay direct calls, and synthetic nodes
+/// lookup, parser-synthesized `std` heads (`a..b`, `&x`) stay direct calls, and synthetic nodes
 /// appended at or past `c.orig_exprs` (such as `quote_lower` `std.meta.*` calls) stay excluded.
 priv fn field_callee(c: Ctx, scope: Scope, callee: blood.SurfaceExprId) -> bool {
     let idx = callee.index()
     if idx >= c.orig_exprs || idx >= c.s.exprs.len() { return false }
-    if blood.synthetic_range_callee(c.s, callee) { return false }
+    if blood.synthetic_std_callee(c.s, callee) { return false }
     c.s.exprs[idx].kind is .Field { base, .. }
         && !(classify_field_root(c, scope, base) is .NeedLookup)
 }
@@ -564,11 +564,11 @@ priv fn expr_call_node(mut c: Ctx, scope: Scope, site: ExprSite, callee: blood.S
             return param_op_node(mut c, k, h.parts[1], move passed, site.at)?
         }
     }
-    let synthetic_range = callee.index() < c.orig_exprs
-        && blood.synthetic_range_callee(c.s, callee)
-    let lookup_scope = if synthetic_range { Scope {} } else { scope }
+    let synthetic_std = callee.index() < c.orig_exprs
+        && blood.synthetic_std_callee(c.s, callee)
+    let lookup_scope = if synthetic_std { Scope {} } else { scope }
     let r = lookup_head(mut c, lookup_scope, h, site.at, .Suggest)?
-    if !synthetic_range && r.rest.len() != 0 && h.pin is .None
+    if !synthetic_std && r.rest.len() != 0 && h.pin is .None
         && !(r.meaning is .Param | .Local) && c.fallback is .Some
     {
         if fallback_exact_segs(c, h.parts, site.at, .Item, .AnyExact)? is .Some(fb_m) {

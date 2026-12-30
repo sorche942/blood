@@ -183,13 +183,17 @@ pub fn sn_target_os_enum_holds(deps: blood.Sigs, node: blood.TyNode) -> bool {
 
 /// Whether `node` is an `i64` or a struct of one `i64` field (`std.time.Timestamp`).
 pub fn sn_nanos_holds(deps: blood.Sigs, node: blood.TyNode) -> bool {
-    if node.eq(blood.TyNode.Int { signed: true, bits: 64 }) { return true }
+    node.eq(blood.TyNode.Int { signed: true, bits: 64 }) || sn_one_word_struct(deps, node, true)
+}
+
+/// Whether `node` names a struct whose one field is an `i64` (`signed`) or a `u64`.
+priv fn sn_one_word_struct(deps: blood.Sigs, node: blood.TyNode, signed: bool) -> bool {
     let r = sn_named_row(deps, node) ?? return false
     let sig = deps.sig_view(r)
     let blood.SigNode.Struct { fields, .. } = sig.node else { return false }
     if fields.len() != 1 { return false }
     let fi = blood.Ordinal.index(fields[0].ty)
-    fi < sig.types.nodes.len() && sig.types.nodes[fi].eq(blood.TyNode.Int { signed: true, bits: 64 })
+    fi < sig.types.nodes.len() && sig.types.nodes[fi].eq(blood.TyNode.Int { signed, bits: 64 })
 }
 
 /// Whether `node` names `std.Result<(), T>` whose `Ok` and `Err` payloads bind `elem` to `T`.
@@ -319,6 +323,7 @@ pub fn sn_want_holds(want: blood.intrinsics.Want, deps: blood.Sigs, types: blood
             _ => false
         }
         blood.intrinsics.Want.ResultUnitT => sn_result_unit_holds(deps, types, mut elem, node)
+        .Pointer => sn_one_word_struct(deps, node, false)
     }
 }
 

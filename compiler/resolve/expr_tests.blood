@@ -1388,6 +1388,13 @@ test "resolve field call enforces depth, type args, zero-span, and range isolati
     )?
     assert expect_call_target(r_inc, 0) == .Some(h_inc)
 
+    // `&std` addresses the local; the `std` its desugared head names is never that local.
+    let ptr_names = spec_names(["std.ffi.Ptr.of"])
+    let h_of = ptr_names.bindings.get_cloned("std.ffi.Ptr.of")
+        ?? fail unbound(ZERO_SPAN, "std.ffi.Ptr.of")
+    let r_addr = expr_fixture("namespace t; fn f(std: u64) { &std }", ["std.ffi.Ptr.of"])?
+    assert expect_call_target(r_addr, 0) == .Some(h_of)
+
     // Written (std.iter.range)(...) still calls the local's field (non-zero span).
     let r_written = expr_fixture(
         "namespace t; fn f(std: u64) { (std.iter.range)(0, 2) }",

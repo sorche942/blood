@@ -27,40 +27,67 @@ priv const SYNTHETIC_RANGE_BOUND: str = "inclusive_bound"
 priv const SYNTHETIC_RANGE_INCLUSIVE: str = "range_inclusive"
 priv const SYNTHETIC_RANGE_HALF_OPEN: str = "range"
 
-/// Emit a zero-width `std.iter.<name>` head for parser-desugared range syntax.
-priv fn emit_std_iter_callee(mut tree: Surface, head: TextSpan, name: str) -> SurfaceExprId {
+/// Emit a zero-width `std.<module>` head for parser-desugared syntax; `emit_std_field` steps on.
+priv fn emit_std_head(mut tree: Surface, head: TextSpan, module: str) -> SurfaceExprId {
     let std_k: SurfaceExprKind = .Path { name: "std" }
     let std_id = emit_expr(mut tree, head, move std_k)
-    let iter_k: SurfaceExprKind = .Field { base: std_id, name: "iter" }
-    let iter_id = emit_expr(mut tree, head, move iter_k)
-    let call_k: SurfaceExprKind = .Field { base: iter_id, name: name.clone() }
-    emit_expr(mut tree, head, move call_k)
+    emit_std_field(mut tree, head, std_id, module)
 }
 
-/// Whether `callee` is a zero-width `std.iter.{range,range_inclusive,inclusive_bound}` head
-/// produced by `emit_std_iter_callee`.
-pub fn synthetic_range_callee(s: Surface, callee: SurfaceExprId) -> bool {
-    let ci = callee.index()
-    if ci >= s.exprs.len() { return false }
-    let cx = s.exprs[ci]
-    if cx.span.lo != cx.span.hi { return false }
-    let .Field { base: iter_id, name } = cx.kind else { return false }
-    if name != SYNTHETIC_RANGE_HALF_OPEN
-        && name != SYNTHETIC_RANGE_INCLUSIVE
-        && name != SYNTHETIC_RANGE_BOUND
-    {
-        return false
+priv fn emit_std_field(mut tree: Surface, head: TextSpan, base: SurfaceExprId, name: str) -> SurfaceExprId {
+    let field_k: SurfaceExprKind = .Field { base, name: name.clone() }
+    emit_expr(mut tree, head, move field_k)
+}
+
+priv fn emit_std_iter_callee(mut tree: Surface, head: TextSpan, name: str) -> SurfaceExprId {
+    let iter_id = emit_std_head(mut tree, head, "iter")
+    emit_std_field(mut tree, head, iter_id, name)
+}
+
+/// `&place` is `std.ffi.Ptr.of(place)` and `&mut place` is `std.ffi.MutPtr.of(mut place)`. The
+/// operand is one postfix chain, so `&a.b[i]` addresses the element; a prefix `&` binds tighter
+/// than every infix operator, the infix `a & b` among them.
+priv fn parse_address_of(mut c: ParseCursor, mut tree: Surface, constructors: bool) -> SurfaceExprId fails { Rejected } {
+    let lo = peek_lo(c)
+    skip_token(mut c)
+    let writes = eat_mut(mut c)
+    if peek_kind(c) is .Punct { p: .Amp } {
+        fail parse_gap_span(peek_span(c), .Syntax, "`&` makes a pointer, which has no address until a `let` holds it: `let p = &x`, then `&p`")
     }
-    let ii = iter_id.index()
-    if ii >= s.exprs.len() { return false }
-    let ix = s.exprs[ii]
-    if ix.span.lo != cx.span.lo || ix.span.hi != cx.span.lo { return false }
-    let .Field { base: std_id, name: iter_name } = ix.kind else { return false }
-    if iter_name != "iter" { return false }
-    let si = std_id.index()
-    if si >= s.exprs.len() { return false }
-    let sx = s.exprs[si]
-    sx.span.lo == cx.span.lo && sx.span.hi == cx.span.lo && sx.kind is .Path { name: "std" }
+    if expr_operand_missing(c) {
+        fail parse_gap_span(peek_span(c), .Syntax, "expected a value to take the address of after `${if writes { "&mut" } else { "&" }}`")
+    }
+    let place = expr_strong(mut c, mut tree, constructors)?
+    let head = TextSpan { lo, hi: lo }
+    let ffi_id = emit_std_head(mut tree, head, "ffi")
+    let ptr_id = emit_std_field(mut tree, head, ffi_id, if writes { "MutPtr" } else { "Ptr" })
+    let callee = emit_std_field(mut tree, head, ptr_id, "of")
+    let args: Vec<SurfaceArg> = [SurfaceArg { binder: if writes { .Mut } else { .View }, value: place }]
+    let call_k: SurfaceExprKind = .Call { callee, type_args: [], args }
+    emit_expr(mut tree, parsed_span(c, lo), move call_k)
+}
+
+/// Whether `callee` is a zero-width `std.<path>` head the parser wrote for desugared syntax (a
+/// range or `&place`). No written name is zero-width, so no source spells one.
+pub fn synthetic_std_callee(s: Surface, callee: SurfaceExprId) -> bool {
+    let at = callee.index()
+    if at >= s.exprs.len() || !(s.exprs[at].kind is .Field) { return false }
+    let lo = s.exprs[at].span.lo
+    loop {
+        if at >= s.exprs.len() || s.exprs[at].span.lo != lo || s.exprs[at].span.hi != lo { return false }
+        match s.exprs[at].kind {
+            .Field { base, .. } => at = base.index()
+            .Path { name } => return name == "std"
+            _ => return false
+        }
+    }
+}
+
+/// Whether `callee` is the `std.iter.{range,range_inclusive,inclusive_bound}` head
+/// `emit_std_iter_callee` produced: a call whose operands bind like an infix `..`.
+pub fn synthetic_range_callee(s: Surface, callee: SurfaceExprId) -> bool {
+    synthetic_std_callee(s, callee) && s.exprs[callee.index()].kind is .Field { name, .. }
+        && (name == SYNTHETIC_RANGE_HALF_OPEN || name == SYNTHETIC_RANGE_INCLUSIVE || name == SYNTHETIC_RANGE_BOUND)
 }
 
 /// `a..=b` in a `for`, comprehension, or slice: `b` wrapped in `std.iter.inclusive_bound`, which
@@ -128,12 +155,14 @@ priv fn emit_range_expr_call(
     emit_std_iter_range_call(mut tree, span, SYNTHETIC_RANGE_HALF_OPEN, start, end)
 }
 
-/// Whether the cursor sits on a newline-leading `-` or pipe-closure `|` immediately followed by the next token.
+/// Whether the cursor sits on a newline-leading `-`, `&` or pipe-closure `|` immediately followed by
+/// the next token (`&=` stays a compound assignment).
 @inline @overflow(wrap)
 priv fn expr_line_prefix(c: ParseCursor) -> bool {
     if !peek_newline(c) || c.pos + 1 >= c.tokens.len() || peek_span(c).hi != c.tokens[c.pos + 1].span.lo { return false }
     match peek_kind(c) {
         Tok.Punct { p: Punct.Minus } => true
+        .Punct { p: .Amp } => !(next_kind(c) is .Punct { p: .Assign })
         Tok.Punct { p: Punct.Pipe } => pipe_closure_header_follows(c)
         _ => false
     }
@@ -511,6 +540,7 @@ priv fn reject_as_cast(c: ParseCursor) fails { Rejected } {
 /// `match move first`, `let y = move self.fd`) wraps the whole chain; a binder position (a call
 /// argument, a `provide` item, `for .. in move`) takes the word before this is reached.
 priv fn expr_strong(mut c: ParseCursor, mut tree: Surface, constructors: bool) -> SurfaceExprId fails { Rejected } {
+    if peek_kind(c) is .Punct { p: .Amp } { return parse_address_of(mut c, mut tree, constructors)? }
     let move_lo = peek_lo(c);
     let moved = eat_kw(mut c, Keyword.Move);
     let lo = peek_lo(c);

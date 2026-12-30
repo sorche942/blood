@@ -34,8 +34,9 @@ pub enum Slot { AnyView, AnyMut, AnyMove, Absent, Unit, Text, Byte, Word, Index,
 /// linear: what `rt_slice_mut_at` lends `mut` out of a cell. `SlicePair` is `([T], [T])` of the
 /// row's own element `T` (including linear `T: ?Discard`). `WrapperOrText` is a struct or `str`,
 /// accepted by `atomic_addr` so runtime helpers can address a `str` slot directly in place.
+/// `Pointer` is a struct of one `u64` (`std.ffi.Ptr<T>`), what `place_addr` wraps its address in.
 @derive(Copy)
-pub enum Want { Unit, Bool, Index, Word { bits: u8 }, IWord { bits: u8 }, Float { bits: u8 }, Num, Int, Uint, Lanes, Scalar, Sized, Text, Bytes, ByteText, ByteSlice, SliceText, ByteBuf, Buf, Slice, PlainSlice, PlacedSlice, Elem, Array, Simd, SimdMask, MaskBits, Parts, Cell, Atom, AtomFlag, Lent, Wrapper, WrapperOrText, Inner, Order, TargetOsEnum, Placed, CellValue, Nanos, Coordinator, SimdAny, ResultUnitT, SlicePair }
+pub enum Want { Unit, Bool, Index, Word { bits: u8 }, IWord { bits: u8 }, Float { bits: u8 }, Num, Int, Uint, Lanes, Scalar, Sized, Text, Bytes, ByteText, ByteSlice, SliceText, ByteBuf, Buf, Slice, PlainSlice, PlacedSlice, Elem, Array, Simd, SimdMask, MaskBits, Parts, Cell, Atom, AtomFlag, Lent, Wrapper, WrapperOrText, Inner, Order, TargetOsEnum, Placed, CellValue, Nanos, Coordinator, SimdAny, ResultUnitT, SlicePair, Pointer }
 
 
 /// One registry row, named by the id its Core op text writes: `blood.Name` prints the variant
@@ -286,6 +287,11 @@ pub enum IntrinsicId {
     /// `linear_not_consumed` when the substituted buffer type is still linear. Appended after
     /// `SimdBitcast` so existing `IntrinsicId` wire ordinals stay unchanged.
     BufDropFromDiscard,
+    /// The address of a value's own storage as a typed raw pointer (`(T) -> Ptr<T>`, `(mut T) ->
+    /// MutPtr<T>`): what `&place` and `&mut place` call. The checker writes it as `AtomicAddr` and
+    /// a pointer struct over the word, so no later stage sees this id. Appended after
+    /// `BufDropFromDiscard` so existing `IntrinsicId` wire ordinals stay unchanged.
+    PlaceAddr,
 }
 
 pub struct Row {
@@ -575,8 +581,9 @@ priv const ROW_CRC32C_RAW_U64: Row = Row { id: .Crc32cRawU64, total: true, deter
 priv const ROW_SIMD_FROM_BITMASK: Row = Row { id: .SimdFromBitmask, total: true, deterministic: true, result: .Absent, args: [.AnyView], types: [.MaskBits], ret: .SimdMask }
 priv const ROW_SIMD_BITCAST: Row = Row { id: .SimdBitcast, total: true, deterministic: true, result: .Absent, args: [.AnyView], types: [.SimdAny], ret: .SimdAny }
 priv const ROW_BUF_DROP_FROM_DISCARD: Row = Row { id: .BufDropFromDiscard, ..ROW_BUF_DROP_FROM }
+priv const ROW_PLACE_ADDR: Row = Row { id: .PlaceAddr, total: true, deterministic: false, result: .Absent, args: [.BufRead], caps: blood.Cap.Unsafe.bit(), types: [.Placed], ret: .Pointer }
 
-pub const ROWS: [Row; 182] = [
+pub const ROWS: [Row; 183] = [
     ROW_SIZE_OF, ROW_ALIGN_OF, ROW_ATOMIC_ADDR, ROW_ATOMIC_COMPARE_EXCHANGE, ROW_ATOMIC_COMPARE_EXCHANGE_AT, ROW_ATOMIC_FENCE,
     ROW_ATOMIC_FETCH_ADD, ROW_ATOMIC_FETCH_ADD_AT, ROW_ATOMIC_FETCH_AND, ROW_ATOMIC_FETCH_AND_AT, ROW_ATOMIC_FETCH_OR, ROW_ATOMIC_FETCH_OR_AT,
     ROW_ATOMIC_FETCH_SUB, ROW_ATOMIC_FETCH_SUB_AT, ROW_ATOMIC_INTO_INNER, ROW_ATOMIC_LOAD, ROW_ATOMIC_LOAD_AT, ROW_ATOMIC_STORE,
@@ -617,6 +624,7 @@ pub const ROWS: [Row; 182] = [
     ROW_SIMD_FROM_BITMASK,
     ROW_SIMD_BITCAST,
     ROW_BUF_DROP_FROM_DISCARD,
+    ROW_PLACE_ADDR,
 ]
 
 /// Packed copy metadata word per intrinsic row, derived at compile time from `ROWS` so
@@ -634,11 +642,11 @@ priv const META_TOTAL: u64 = 1 << 8
 priv const META_DETERMINISTIC: u64 = 1 << 9
 priv const META_TARGET_ABI: u64 = 1 << 10
 
-priv const ROW_META: [u64; 182] = {
-    let out: [u64; 182] = [0; 182]
+priv const ROW_META: [u64; 183] = {
+    let out: [u64; 183] = [0; 183]
     let rows = ROWS
     let _ = out[if rows.len == out.len { 0 } else { out.len }]
-    for k in 0..182 {
+    for k in 0..183 {
         let r = rows[k]
         let argc = r.args.len()
         let _ = out[if argc <= 10 { 0 } else { out.len }]
@@ -668,8 +676,8 @@ priv const ROW_META: [u64; 182] = {
 
 /// Pure copy 1-byte ordinal-to-id table derived at compile time from `ROWS`, so `from_ordinal`
 /// reads `.rodata` directly without copying or retaining the non-copy `ROWS` array.
-priv const ROW_IDS: [IntrinsicId; 182] = {
-    let out: [IntrinsicId; 182] = [.SizeOf; 182]
+priv const ROW_IDS: [IntrinsicId; 183] = {
+    let out: [IntrinsicId; 183] = [.SizeOf; 183]
     let rows = ROWS
     let _ = out[if rows.len == out.len { 0 } else { out.len }]
     for k in 0..out.len {
@@ -766,6 +774,7 @@ pub fn row_at(id: IntrinsicId) -> Row {
         .SimdFromBitmask => ROW_SIMD_FROM_BITMASK,
         .SimdBitcast => ROW_SIMD_BITCAST,
         .BufDropFromDiscard => ROW_BUF_DROP_FROM_DISCARD,
+        .PlaceAddr => ROW_PLACE_ADDR,
     }
 }
 
@@ -855,6 +864,7 @@ pub fn id_of(text: str) -> Option<IntrinsicId> {
             "rt_memmove" => Option.Some(IntrinsicId.RtMemmove), "simd_splat" => Option.Some(IntrinsicId.SimdSplat), "simd_store" => Option.Some(IntrinsicId.SimdStore), "simd_usdot" => Option.Some(IntrinsicId.SimdUsdot),
             "slice_swap" => Option.Some(IntrinsicId.SliceSwap), "str_concat" => Option.Some(IntrinsicId.StrConcat),
             "swap_bytes" => Option.Some(IntrinsicId.SwapBytes), "test_check" => Option.Some(IntrinsicId.TestCheck),
+            "place_addr" => .Some(.PlaceAddr),
             "type_id_lo" => Option.Some(IntrinsicId.TypeIdLo), "type_id_hi" => Option.Some(IntrinsicId.TypeIdHi),
             _ => Option.None
         },

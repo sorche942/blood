@@ -145,6 +145,7 @@ pub fn sn_want_text(want: blood.intrinsics.Want) -> str {
         blood.intrinsics.Want.Placed => "a value type, never a borrow, fn or closure"
         blood.intrinsics.Want.CellValue => "a value type or a `view` of one"
         blood.intrinsics.Want.Nanos => "`i64` or a struct of one `i64` field"
+        .Pointer => "a struct of one `u64` field"
         blood.intrinsics.Want.Coordinator => "a closure `() -> ()`"
         blood.intrinsics.Want.Text => "`str`"
         blood.intrinsics.Want.Bytes => "`[u8]` or `buf<u8>`"

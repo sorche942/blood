@@ -137,8 +137,14 @@ priv fn v_is_borrow_ty(mut s: State, t: blood.TyId) -> bool {
     i < s.b.g.types.nodes.len() && s.b.g.types.nodes[i] is blood.TyNode.View | blood.TyNode.Mut
 }
 
-priv fn v_reject_atomic_addr(at: blood.Site, is_borrow: bool) -> blood.Rejected {
-    let text = if is_borrow {
+priv fn v_reject_atomic_addr(at: blood.Site, row: blood.intrinsics.IntrinsicId, is_borrow: bool) -> blood.Rejected {
+    let text = if row is .PlaceAddr {
+        if is_borrow {
+            "`&` takes the address of a value, not of what a `view` or `mut` borrow points at: copy it into a `let` and take that address"
+        } else {
+            "`&` needs a value with storage of its own (a local, parameter, field, or array or slice element), not a temporary: bind it with `let` first, or for a `Vec` element slice it first (`let s = v[0..v.len()]`, then `&s[i]`)"
+        }
+    } else if is_borrow {
         "`atomic_addr` takes a value place directly, not a `view` or `mut` borrow: pass the underlying place, or re-borrow through a helper taking the base type"
     } else {
         "`atomic_addr` requires an addressable place (a local, parameter, field, or slice element), not a temporary value"
@@ -149,24 +155,37 @@ priv fn v_reject_atomic_addr(at: blood.Site, is_borrow: bool) -> blood.Rejected 
 /// `atomic_addr` lowers straight to `BirOp.AtomicAddr` without dereferencing a `view` or spilling a
 /// temporary. Checking under `Rel.Read` peels `view T` to `T`, and a `mut self` dot call flattens
 /// a projected field or element of a `view` into a `Step.Deref` chain, so reject borrow types, any
-/// `Step.Deref` along the place's full chain from `root`, and non-local/temp operands.
-priv fn v_check_atomic_addr(mut s: State, k: u32, arg: VArg) fails { blood.Rejected, blood.Unsupported } {
+/// `Step.Deref` along the place's full chain from `root`, and non-local/temp operands. `row` is the
+/// spelling a refusal names: `atomic_addr`, or `place_addr` for `&`.
+priv fn v_check_atomic_addr(mut s: State, row: blood.intrinsics.IntrinsicId, k: u32, arg: VArg) fails { blood.Rejected, blood.Unsupported } {
     let at = site(v_origin(s, k))
     let kty = node_ty(mut s, k)?
-    if v_is_borrow_ty(mut s, kty) { fail v_reject_atomic_addr(at, true) }
+    if v_is_borrow_ty(mut s, kty) { fail v_reject_atomic_addr(at, row, true) }
     let place: blood.cfg.PlaceId = match arg {
         VArg.Place { place, .. } => place
         VArg.Acquired { site: use_id } => s.b.uses[blood.Ordinal.index(use_id)].place
-        VArg.Temp { .. } => fail v_reject_atomic_addr(at, false)
+        VArg.Temp { .. } => fail v_reject_atomic_addr(at, row, false)
     }
     let pl = s.b.g.place_view(place)
     let place_ty = pl.ty
     let is_local = pl.root is blood.cfg.Root.Local
     let has_deref = pl.steps.any(|st| st is blood.cfg.Step.Deref)
     if v_is_borrow_ty(mut s, place_ty) || has_deref {
-        fail v_reject_atomic_addr(at, true)
+        fail v_reject_atomic_addr(at, row, true)
     }
-    if !is_local { fail v_reject_atomic_addr(at, false) }
+    if !is_local { fail v_reject_atomic_addr(at, row, false) }
+}
+
+/// `atomic_addr` and `place_addr`: one checked place's address. `place_addr` differs only in what
+/// it returns, the word wrapped in the one-`u64` pointer struct `sn_want_holds` pinned, so every
+/// stage past the checker sees the `AtomicAddr` it already knows.
+priv fn v_intrinsic_addr(env: Env, mut s: State, row: blood.intrinsics.IntrinsicId, args: Vec<CArg>, type_args: Vec<blood.TyId>, out_ty: blood.TyId, origin: std.meta.Expr) -> u32 fails { blood.Rejected, blood.Unsupported } {
+    let Option.Some(pending) = v_intrinsic_operands(env, mut s, .AtomicAddr, args)? else { return v_dead(mut s, out_ty, origin) }
+    if args.len() == 1 && pending.len() == 1 { v_check_atomic_addr(mut s, row, args[0].value, pending[0])? }
+    if row is .AtomicAddr { return v_intrinsic_emit(mut s, row, pending, type_args, out_ty, origin)? }
+    let word = ty(mut s, blood.TyNode.Int { signed: false, bits: 64 }, site(origin))?
+    let addr = v_intrinsic_emit(mut s, .AtomicAddr, pending, type_args, word, origin)?
+    v_make_vals(env, mut s, .Struct, [addr], [0u32], out_ty, origin)?
 }
 
 priv fn v_intrinsic_offset_of(env: Env, mut s: State, args: Vec<CArg>, type_args: Vec<blood.TyId>, out_ty: blood.TyId, origin: std.meta.Expr) -> u32 fails { blood.Rejected, blood.Unsupported } {
@@ -262,11 +281,7 @@ pub fn v_intrinsic(env: Env, mut s: State, op: str, args: Vec<CArg>, type_args: 
         } else { args[1].value }
         return v_new(mut s, VShape.Get { buffer: args[0].value, at: at_v }, ty, origin)
     }
-    if row is blood.intrinsics.IntrinsicId.AtomicAddr {
-        let Option.Some(pending) = v_intrinsic_operands(env, mut s, row, args)? else { return v_dead(mut s, ty, origin) }
-        if args.len() == 1 && pending.len() == 1 { v_check_atomic_addr(mut s, args[0].value, pending[0])? }
-        return v_intrinsic_emit(mut s, row, pending, type_args, ty, origin)?
-    }
+    if row is .AtomicAddr | .PlaceAddr { return v_intrinsic_addr(env, mut s, row, args, type_args, ty, origin)? }
     v_check_intrinsic_view(env, mut s, row, args, ty)?
     v_intrinsic_args(env, mut s, row, args, type_args, ty, origin)?
 }
@@ -422,7 +437,7 @@ priv fn v_intrinsic_view_plan(
         }
         .Bytes | .ByteBuf | .Buf | .SlicePair | .Lent
         | .Wrapper | .WrapperOrText | .Inner | .Placed | .CellValue
-        | .Coordinator | .ResultUnitT => .None
+        | .Coordinator | .ResultUnitT | .Pointer => .None
     }
     let .Some((depth, dst)) = target else { return .Keep }
     if !view_unview_allowed(env, mut s, dst, at)? {
