@@ -1331,7 +1331,7 @@ test "emit_direct_leaf_prefilter keeps a failing callee and emit_direct_leaf_fac
     let clo_tys: Vec<compiler.BirTypeNode> = [compiler.BirTypeNode.Scalar { scalar: compiler.BirScalar.U64 }, compiler.BirTypeNode.Closure { params: [], ret: 0, forwards_fails: false }]
     let fn_tys: Vec<compiler.BirTypeNode> = [compiler.BirTypeNode.Scalar { scalar: compiler.BirScalar.U64 }, compiler.BirTypeNode.Fn { params: [], ret: 0 }]
     assert emit_direct_leaf_prefilter(DirectFnUnit { unit: blood.Unit { types: clo_tys, ..fu.unit.clone() }, ..fu.clone() })
-    assert !emit_direct_leaf_prefilter(DirectFnUnit { unit: blood.Unit { types: fn_tys, ..fu.unit.clone() }, ..fu.clone() })
+    assert emit_direct_leaf_prefilter(DirectFnUnit { unit: blood.Unit { types: fn_tys, ..fu.unit.clone() }, ..fu.clone() })
     let dec_fail = blood.link.DecodedClosed {
         function: compiler.BirFunction { fails: Option.Some(compiler.BirEnumDef { def: 0u32, variants: [], group: [] }), ..ed_u64_const_fn(9, false) },
         types: [], refs: [], process: blood.link.ProcessUse.Absent,

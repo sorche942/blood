@@ -251,11 +251,6 @@ priv fn emit_direct_has_fn_type(types: Vec<compiler.BirTypeNode>) -> bool {
     false
 }
 
-priv fn emit_direct_has_owning_fn_type(types: Vec<compiler.BirTypeNode>) -> bool {
-    for t in types { if t is compiler.BirTypeNode.Fn { return true } }
-    false
-}
-
 /// Whether a decoded leaf candidate's packed BIR length fits its inline-class ceiling.
 priv fn emit_direct_leaf_body_fits(body_len: u64, f: compiler.BirFunction) -> bool {
     let cap = if f.always_inline {
@@ -267,7 +262,7 @@ priv fn emit_direct_leaf_body_fits(body_len: u64, f: compiler.BirFunction) -> bo
 }
 
 priv fn emit_direct_leaf_prefilter(fu: DirectFnUnit) -> bool {
-    !(fu.counted || !(fu.id is blood.link.UnitId.Symbol) || fu.unit.body.len() > DIRECT_LEAF_ALWAYS_INLINE_MAX_BODY_BYTES || emit_direct_has_owning_fn_type(fu.unit.types))
+    !(fu.counted || !(fu.id is blood.link.UnitId.Symbol) || fu.unit.body.len() > DIRECT_LEAF_ALWAYS_INLINE_MAX_BODY_BYTES)
 }
 
 /// What leaf selection reads of a decoded body, or None when `direct_leaf_eligible` refuses it.

@@ -242,9 +242,15 @@ test "direct_leaf_eligible enforces op limit, @inline allowance, and emit_unit_l
     assert direct_leaf_eligible(allocs, u64_ty.clone())
 
     let fn_tys = u64_ty.clone(); fn_tys.push(compiler.BirTypeNode.Fn { params: [], ret: 0 })
-    assert !direct_leaf_eligible(ok.clone(), fn_tys.clone())
-    let ai_fn = ok; ai_fn.always_inline = true
-    assert !direct_leaf_eligible(ai_fn, fn_tys)
+    // `Fn` in the table only says some type in reach holds a callback; using one is what refuses.
+    assert direct_leaf_eligible(ok.clone(), fn_tys.clone())
+    let fn_slot = ok.clone(); fn_slot.always_inline = true
+    fn_slot.slots.push(compiler.BirSlot { id: fn_slot.slots.len().to_u32(), name: "f", ty: 1, kind: compiler.BirSlotKind.Local })
+    assert !direct_leaf_eligible(fn_slot, fn_tys.clone())
+    let fn_reg = ok.clone(); fn_reg.always_inline = true; fn_reg.reg_types.push(1)
+    assert !direct_leaf_eligible(fn_reg, fn_tys.clone())
+    let fn_ret = ok; fn_ret.always_inline = true; fn_ret.return_type = 1
+    assert !direct_leaf_eligible(fn_ret, fn_tys)
 }
 
 test "direct_leaf_eligible allows always_inline Closure + CallFn wrappers while rejecting non-inline, MakeFn, MakeStackFn, and Fn" {
