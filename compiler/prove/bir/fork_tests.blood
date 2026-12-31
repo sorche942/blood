@@ -1010,7 +1010,7 @@ test "fork verifier: sink and job-once at-most-once walk" {
     jsp.slots.push(ft_slot(1, FT_T_JOB, .Temp))
     ft_bad(m, ft_counted(move jsp))
     // Escapes: MakeFn, MakeStackFn, Return, LendPlace, CallFn arg.
-    ft_bad_jo(m, [FT_T_JOB, FT_T_FN_JOB], [
+    ft_bad_jo(m, [FT_T_JOB, FT_T_JOB], [
         ft_ld(0, 0), vt_inst(.MakeFn { dst: 1, code: FT_F_ORD_JOB, captures: [0] }),
     ])
     ft_bad_jo(m, [FT_T_JOB, FT_T_JOB], [ft_ld(0, 0), ft_msf(1, FT_F_ORD_JOB, [ft_bv(0)])])

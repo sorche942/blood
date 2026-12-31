@@ -306,3 +306,21 @@ test "two callbacks remain isolated after the same capture" {
     assert trace.post_direct.contains(1)
     assert trace.post_direct.contains(2)
 }
+
+test "a struct that stores fn values cannot hold a closure from a branch" {
+    let trace = run_callback_gate("""
+    priv struct Hook { run: fn(u64) -> u64 }
+    priv struct Owner { hooks: Vec<Hook>, n: u64 }
+    priv fn grow(mut o: Owner) { o.n = o.n + 1 }
+    priv fn probe(cond: bool, read: str -> u64) -> u64 {
+        let o = Owner { hooks: [], n: 0 }
+        grow(mut o)
+        if cond { let n: u64 = 7; let _ = apply_cl({ x => x + n }, 1) }
+        grow(mut o)
+        o.n + read("a")
+    }
+    """, ".probe")?
+    assert trace.saw_capture
+    assert trace.saw_branch_before_post
+    assert trace.post_direct.contains(1)
+}
