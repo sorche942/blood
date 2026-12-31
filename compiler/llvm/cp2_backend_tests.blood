@@ -80,39 +80,18 @@ test "a push of a 32- or 64-byte struct passes real ABI align instead of item_al
     assert out24_8.contains(plain_sym) && !out24_8.contains(aligned_sym)
 }
 
-/// An empty slice of 128-aligned items points at a real 128-aligned zero global of its own, never
-/// at the 64-aligned `@__blood_buf_empty` and never at an `inttoptr` address with no object.
-test "an empty slice of items aligned past 64 names its own aligned global, not the 64-aligned one" {
+/// Slices of two buffers must not share a pointer LLVM can name when they are empty: its loop
+/// vectorizer then takes both for one object and never leaves the scalar loop.
+test "an empty slice points at its own buffer, or one item alignment past null" {
     {
-        let (c, fe, memo, m): (FnCtx, FnEmitter, EmitMemo, BirModule) = page_buf_ctx(256, 128)
-        let out = ""
-        push_buf_slice(mut out, mut fe, c, m, mut memo, 1, 2, BirPlace { root: 0, projections: [] }, 2, 2, false, Bounds.Proved)?
-        assert out.contains("phi ptr [ @__blood_buf_empty_a128, %bsl_null_0 ]") && !out.contains("inttoptr (i64 128 to ptr)")
-        let comdat_emitted: bool = for r in fe.traps.sites { if r.key == "$$__blood_buf_empty_a128" && r.text.contains("$$__blood_buf_empty_a128 = comdat any") { break true } } else { false }
-        let emitted: bool = for r in fe.traps.sites { if r.key == "@__blood_buf_empty_a128" && r.text.contains("linkonce_odr constant [8 x i8] zeroinitializer, comdat, align 128") { break true } } else { false }
-        assert comdat_emitted && emitted
-        let (c2, fe2, memo2, m2): (FnCtx, FnEmitter, EmitMemo, BirModule) = page_buf_ctx(64, 64)
-        let out2 = ""
-        push_buf_slice(mut out2, mut fe2, c2, m2, mut memo2, 1, 2, BirPlace { root: 0, projections: [] }, 2, 2, false, Bounds.Proved)?
-        assert out2.contains("phi ptr [ @__blood_buf_empty, %bsl_null_0 ]") && !out2.contains("@__blood_buf_empty_a")
-
-        // COFF (Windows) emits `comdat any` so multiple .obj files deduplicate without LNK2005;
-        // Darwin (Mach-O) omits `comdat` (unsupported by Mach-O).
-        let (cw, few, memow, mw): (FnCtx, FnEmitter, EmitMemo, BirModule) = page_buf_ctx(256, 128)
-        few.target = LlvmTarget.X86_64Windows
-        let outw = ""
-        push_buf_slice(mut outw, mut few, cw, mw, mut memow, 1, 2, BirPlace { root: 0, projections: [] }, 2, 2, false, Bounds.Proved)?
-        let win_comdat: bool = for r in few.traps.sites { if r.key == "$$__blood_buf_empty_a128" && r.text == "$$__blood_buf_empty_a128 = comdat any\n" { break true } } else { false }
-        let win_global: bool = for r in few.traps.sites { if r.key == "@__blood_buf_empty_a128" && r.text == "@__blood_buf_empty_a128 = linkonce_odr constant [8 x i8] zeroinitializer, comdat, align 128\n" { break true } } else { false }
-        assert win_comdat && win_global
-
-        let (cd, fed, memod, md): (FnCtx, FnEmitter, EmitMemo, BirModule) = page_buf_ctx(256, 128)
-        fed.target = LlvmTarget.Aarch64MacOs
-        let outd = ""
-        push_buf_slice(mut outd, mut fed, cd, md, mut memod, 1, 2, BirPlace { root: 0, projections: [] }, 2, 2, false, Bounds.Proved)?
-        let mac_has_comdat: bool = for r in fed.traps.sites { if r.text.contains("comdat") { break true } } else { false }
-        let mac_global: bool = for r in fed.traps.sites { if r.key == "@__blood_buf_empty_a128" && r.text == "@__blood_buf_empty_a128 = linkonce_odr constant [8 x i8] zeroinitializer, align 128\n" { break true } } else { false }
-        assert !mac_has_comdat && mac_global
+        for align in [128u32, 64] {
+            let (c, fe, memo, m): (FnCtx, FnEmitter, EmitMemo, BirModule) = page_buf_ctx(align * 2, align)
+            let out = ""
+            push_buf_slice(mut out, mut fe, c, m, mut memo, 1, 2, BirPlace { root: 0, projections: [] }, 2, 2, false, Bounds.Proved)?
+            assert out.contains("  %bslpad_0 = select i1 %bsl_nz_0, i32 0, i32 $align\n  %bslemp_0 = getelementptr i8, ptr %bsl0_h, i32 %bslpad_0\n")
+            assert out.contains("phi ptr [ %bslemp_0, %bsl_null_0 ]") && !out.contains("__blood_buf_empty")
+            assert !(for r in fe.traps.sites { if r.key.contains("__blood_buf_empty") { break true } } else { false })
+        }
     }
 }
 

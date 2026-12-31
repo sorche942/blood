@@ -362,10 +362,9 @@ pub fn push_buf_slice(mut out: str, mut fe: FnEmitter, c: FnCtx, m: BirModule, m
     let n = fresh_tmp(mut fe)
     let nid = ir_id("", n)
     let ea = type_size_align(m, mut memo.abi, elem_ty).align
-    let empty = buf_empty_symbol(mut fe, ea)
     if m.types[ty.to_u64()] is BirTypeNode.Array { elem: _, len: arr_len } {
         emit_buf_slice_bounds(mut out, mut fe, n, bounds, lo, hi, "$arr_len")
-        let res_p: str = if arr_len == 0 { empty } else {
+        let res_p: str = if arr_len == 0 { buf_empty_symbol(mut fe, ea) } else {
             emit_unsigned_gep(mut out, fe, "%bslep_$n", "%bslepi_$n", mem_ty(m, mut memo, elem_ty), p, lo)
             "%bslep_$n"
         }
@@ -383,17 +382,24 @@ pub fn push_buf_slice(mut out: str, mut fe: FnEmitter, c: FnCtx, m: BirModule, m
     // non-empty static `.rodata` globals carry an 8-byte guard tail, and `emit_rt_buf_from_parts`
     // traps on null when `cap > 0` (and on addresses above `u32::MAX` on 32-bit targets).
     // Emitting after the bounds check and branching on `len == 0` (rather than `ptr == null`)
-    // routes every empty buffer (including cleared heap buffers with `cap > 0`) to the canonical
-    // aligned sentinel `empty` (D2) while keeping `len != 0 => ptr != null` via `@llvm.assume`.
-    // Keying the sentinel branch on `len == 0` lets LLVM fold both the check and the
-    // `@__blood_buf_empty` `cmov` away when a caller proved `len > 0`, when `hi <= len` with
-    // `hi > 0`, or inside a `for` loop already guarded by `i < len`.
+    // keeps `len != 0 => ptr != null` via `@llvm.assume` and lets LLVM fold both the check and
+    // the null case away when a caller proved `len > 0`, when `hi <= len` with `hi > 0`, or
+    // inside a `for` loop already guarded by `i < len`.
+    // An empty slice points at its own buffer's data, or `ea` bytes past null when there is none:
+    // non-null and `ea`-aligned (D2), and only ever offset by zero, which LangRef defines as in
+    // bounds of any base. It must not be a sentinel that slices of other buffers share: LLVM's
+    // loop vectorizer would see one underlying object behind both, check every access against
+    // every other, the fields of one element included, and always take the scalar loop.
     inst_ir2(mut out, fe, "  %bsl_z_~0 = icmp eq i64 ~1, 0", nid, l)
     inst_ir2(mut out, fe, "  %bsl_nz_~0 = icmp ne ptr ~1, null", nid, h)
     inst_ir1(mut out, fe, "  %bsl_inv_~0 = or i1 %bsl_z_~0, %bsl_nz_~0", nid)
     inst_ir1(mut out, fe, "  call void @llvm.assume(i1 %bsl_inv_~0)", nid)
     inst_ir1(mut out, fe, "  br i1 %bsl_z_~0, label %bsl_null_~0, label %bsl_nn_~0", nid)
     push_ir_label_id(mut out, "bsl_null_", n)
+    inst_ir2(mut out, fe, "  %bslpad_~0 = select i1 %bsl_nz_~0, i32 0, i32 ~1", nid, ir_id("", std.num.max(ea, 1)))
+    inst_ir2(mut out, fe, "  %bslemp_~0 = getelementptr i8, ptr ~1, i32 %bslpad_~0", nid, h)
+    inst_ir1(mut out, fe, "  %bslenz_~0 = icmp ne ptr %bslemp_~0, null", nid)
+    inst_ir1(mut out, fe, "  call void @llvm.assume(i1 %bslenz_~0)", nid)
     inst_ir1(mut out, fe, "  br label %bsl_done_~0", nid)
     push_ir_label_id(mut out, "bsl_nn_", n)
     let pred: str = "bsl_nn_$n";
@@ -407,7 +413,7 @@ pub fn push_buf_slice(mut out: str, mut fe: FnEmitter, c: FnCtx, m: BirModule, m
     emit_unsigned_gep(mut out, fe, "%bslep_$n", "%bslepi_$n", mem_ty(m, mut memo, elem_ty), ptr, lo)
     inst_ir1(mut out, fe, "  br label %bsl_done_~0", nid)
     push_ir_label_id(mut out, "bsl_done_", n)
-    inst_ir3(mut out, fe, "  %bslres_p_~0 = phi ptr [ ~1, %bsl_null_~0 ], [ %bslep_~0, %~2 ]", nid, empty, pred)
+    inst_ir2(mut out, fe, "  %bslres_p_~0 = phi ptr [ %bslemp_~0, %bsl_null_~0 ], [ %bslep_~0, %~1 ]", nid, pred)
     inst_ir3(mut out, fe, "  %bslres_l_~0 = sub i64 ~1, ~2", nid, hi, lo)
     inst_ir1(mut out, fe, "  %bslv0_~0 = insertvalue { ptr, i64 } poison, ptr %bslres_p_~0, 0", nid)
     inst_ir2(mut out, fe, "  ~0 = insertvalue { ptr, i64 } %bslv0_~1, i64 %bslres_l_~1, 1", reg_ssa(fe, dst), nid)
