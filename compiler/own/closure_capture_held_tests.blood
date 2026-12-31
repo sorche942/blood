@@ -620,11 +620,10 @@ test "own #5056: captured closure formal escaping into ScopeFrame keeps Storage"
     // capture loans onto `Task`, depositing shared captures onto `frame`).
     assert probe_actual(compile_probe_closed_home(src, ".spawn_cb_ret_task")?) == "view_escapes"
 
-    // Re-wrapping a closure formal for a second hop is refused by the worker-crossing check.
-    assert probe_actual(compile_probe_closed_home(src, ".bad_spawn_cb_two_hop")?)
-        == "worker_violation"
-
+    // A caller may re-wrap its own closure formal, but a frame that outlives it still may not
+    // keep it, just like the callers' own locals below.
     let bad_names = [
+        ".bad_spawn_cb_two_hop",
         ".bad_caller", ".bad_caller_view", ".bad_caller_mut", ".bad_caller_wrap",
         ".bad_caller_ret_frame", ".bad_caller_ret_wrap", ".bad_caller_fwd",
     ]

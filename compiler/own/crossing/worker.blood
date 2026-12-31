@@ -567,7 +567,8 @@ priv fn cx_arg_local(g: blood.cfg.Cfg, defs: Vec<Option<blood.cfg.OpId>>, arg: b
 
 /// A call's argument for a callee formal bound `CallbackShareable` (`Scoped`) or
 /// `CallbackDetached` (`Detached`). `Scoped` allows view captures while the caller waits (open
-/// captures require `Shareable`). `Detached` may outlive the caller's frame, so it requires
+/// captures require `Shareable`; a view of the body's own callable formal records
+/// `CallbackShareable` on it instead). `Detached` may outlive the caller's frame, so it requires
 /// `ServiceCrossing.Stateless` reach and zero captures (no inline block or failure adapter), or
 /// direct forwarding of an unwritten root `Binder.View` non-forwarding `TyNode.Closure` formal.
 priv fn cx_callback_arg(g: blood.cfg.Cfg, root: blood.cfg.Cfg, owner: blood.cfg.Cfg, self_row: Option<u32>, at_root: bool, env: blood.Sigs, domains: BodyDomains, mut m: TypeMemo, oracle: CalleeOracle, defs: Vec<Option<blood.cfg.OpId>>, args: Vec<blood.cfg.Arg>, slot: u32, kind: CallbackCrossing, mut bounds: Vec<blood.SlotBound>) -> Option<blood.WorkerViolation> fails { blood.Unsupported } {
@@ -604,6 +605,11 @@ priv fn cx_callback_arg(g: blood.cfg.Cfg, root: blood.cfg.Cfg, owner: blood.cfg.
         let viewed = i >= cl.capture_modes.len() || cl.capture_modes[i] is blood.Binder.View
         if !viewed { return cx_not_portable() }
         let ty = g.local_of(cap).ty
+        if at_root && blood.Ordinal.index(cap) < g.header.param_count.to_u64() && cx_callable(g, ty) {
+            // As in `cx_spawn`: the body's own callable formal is proved where a closure is given.
+            note_slot_bound(mut bounds, blood.SlotBound { slot: blood.Ordinal.index(cap).to_u32(), kind: .CallbackShareable })
+            continue
+        }
         let ti = blood.Ordinal.index(ty)
         if ti < domains.type_own.len() && !domains.type_own[ti].has_param {
             // `has_param` stops at borrowed storage. If the walk found a parameter behind
