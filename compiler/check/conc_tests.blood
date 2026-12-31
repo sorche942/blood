@@ -1232,6 +1232,14 @@ test "a joined callback may read a linear field but cannot mutate captures, read
     assert ct_crossing_status("namespace t; fn f(t: Table) -> u64 needs { std.tasks.Tasks } { scope { let job = fork { t.handle.raw }; std.tasks.Task.join_ok(move job) } }") == "capture_not_portable"
 }
 
+test "a function may hand its own callback on to workers, and passes on what that asks of its callers" {
+    let (g, sigs) = ct_check_env("namespace t; fn f(g: |u64| -> u64) -> u64 { parallel(|x: u64| -> u64 { g(x) + 1 }) }")?
+    let bounds = blood.own.check_body(g, sigs, ct_callees(sigs))?.sig.slot_bounds
+    assert bounds.len() == 1 && bounds[0].slot == 0u32 && bounds[0].kind is blood.SlotBoundKind.CallbackShareable
+    // A callback reached through a closure in between is not the function's own to vouch for.
+    assert ct_crossing_status("namespace t; fn f(g: |u64| -> u64) -> u64 { parallel(|x: u64| -> u64 { parallel(|y: u64| -> u64 { g(x + y) }) }) }") == "capture_not_portable"
+}
+
 test "conc crossing judges a recursive enum by its non-recursive fields and still refuses one that holds a handle" {
     // `t.Expr { Val { n: u64 }, Add { kids: std.Vec<Expr> } }`: the cycle edge through the enum
     // and its `Vec` is assumed to hold, so a worker may view one.
