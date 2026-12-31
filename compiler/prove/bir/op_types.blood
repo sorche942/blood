@@ -850,11 +850,17 @@ priv fn verify_op_types(m: compiler.BirModule, f: compiler.BirFunction, inst: co
             // A made function lands in a `fn` or a `closure`, and the body `code` names takes that
             // value's own parameters and answers its own result.
             match m.types[reg_ty_idx(m, regs, dst, compiler.VerifyRule.LoadType)?] {
-                compiler.BirTypeNode.Fn { params, ret } =>
+                compiler.BirTypeNode.Fn { params, ret } => {
+                    // A `fn` value outlives any frame, so it never holds a second-class callable.
+                    for c in captures {
+                        let held = m.types[reg_ty_idx(m, regs, c, compiler.VerifyRule.LoadType)?]
+                        req_rule(!(held is compiler.BirTypeNode.Closure), compiler.VerifyRule.ParamType)?
+                    }
                     vb_make_heap_fn(
                         m, mut abi, regs, code, params, ret, captures,
                         false, concrete, call_headers,
                     )?
+                }
                 compiler.BirTypeNode.Closure { params, ret, forwards_fails } => {
                     if forwards_fails { vb_req_forwarding_closure(m, abi, params, ret)? }
                     vb_make_heap_fn(

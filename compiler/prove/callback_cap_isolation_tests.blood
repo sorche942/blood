@@ -435,7 +435,8 @@ test "passing c to p permits a relay through p or a second incoming callback" {
     let cb_param = compiler.BirFnParam { ty: 3, convention: .Read }
     fx.module.types.push(.Closure { params: [cb_param], ret: 0 })
     fx.module.types.push(.Fn { params: [cb_param], ret: 0 })
-    for ty in [13u32, 14] {
+    // Only a closure has anywhere to keep `c`: a `fn` value captures no callable.
+    for (ty, relays) in [(13u32, true), (14u32, false)] {
         let insts: Vec<compiler.BirInst> = [
             IsolationFixture.capture_root(),
             vo_load(1, vo_root(1)),
@@ -447,7 +448,8 @@ test "passing c to p permits a relay through p or a second incoming callback" {
         let func = IsolationFixture.build_fn(
             IsolationFixture.default_slots(ty), [3, ty, 0, 3, 0], move insts, 4,
         )
-        IsolationFixture.assert_fault(fx.module, func, .UseUninit, 5)?
+        if relays { IsolationFixture.assert_fault(fx.module, func, .UseUninit, 5)? }
+        else { IsolationFixture.verify_own(fx.module, func)? }
     }
     for via_helper in [false, true] {
         let p_ty: u32 = if via_helper { 3 } else { 13 }

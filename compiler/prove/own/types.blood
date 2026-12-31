@@ -387,11 +387,15 @@ priv fn own_linear_shell(m: compiler.BirModule, mut memo: compiler.AbiMemo, lin:
     }
 }
 
+/// The types a value of which can carry a closure that borrows this frame's locals. An owning `Fn`
+/// cannot: `fn` values capture no callable (`op_types`' `MakeFn` rule), so a struct that only
+/// stores `fn` fields carries nothing either. A type this table cannot resolve counts as a carrier.
 pub fn own_callable_carrier_types(m: compiler.BirModule, memo: compiler.AbiMemo) -> Vec<bool> {
     let nt = m.types.len()
     let hold = Vec.filled(nt, false)
     let any = false
     for i in 0..nt {
+        if m.types[i] is .Fn { continue }
         if own_type_shape(m, memo, .FollowRef, i) is .Opaque { hold[i] = true; any = true }
     }
     if any { own_type_close(m, memo, .FollowRef, true, mut hold) }
