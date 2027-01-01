@@ -44,38 +44,50 @@ pub fn Ptr.of<T: std.Copy>(place: T) -> Ptr<T> needs { std.Unsafe } = @intrinsic
 pub fn MutPtr.of<T: std.Copy>(mut place: T) -> MutPtr<T> needs { std.Unsafe } = @intrinsic("place_addr");
 
 /// The null pointer, for a table or an out-parameter filled whole.
+@inline(always)
 pub fn Ptr.null<T: ?Discard>() -> Ptr<T> { Ptr { addr: 0u64 } }
+@inline(always)
 pub fn MutPtr.null<T: ?Discard>() -> MutPtr<T> { MutPtr { addr: 0u64 } }
 
 /// Whether this is the `NULL` C stores, which `Option<Ptr<T>>`'s `None` is too.
+@inline(always)
 pub fn Ptr.is_null<T: ?Discard>(p: Ptr<T>) -> bool { p.addr == 0u64 }
+@inline(always)
 pub fn MutPtr.is_null<T: ?Discard>(p: MutPtr<T>) -> bool { p.addr == 0u64 }
 
 /// The address this holds: C compares it with `NULL`, and Blood never mints another from it.
+@inline(always)
 pub fn Ptr.raw<T: ?Discard>(p: Ptr<T>) -> u64 { p.addr }
+@inline(always)
 pub fn MutPtr.raw<T: ?Discard>(p: MutPtr<T>) -> u64 { p.addr }
 
 /// The read-only view of the same address, as one of `Ptr`'s own definitions: only the type a
 /// `priv` word belongs to builds it, so this is a companion of the type it returns.
+@inline(always)
 pub fn Ptr.as_const<T: ?Discard>(p: MutPtr<T>) -> Ptr<T> { Ptr { addr: p.addr } }
 
 /// The pointer at `addr`, for an address C hands over as an integer (a `dlsym` answer, a
 /// `wl_argument` word, a COM vtable slot). Nothing checks it points at a `T`.
+@inline(always)
 pub fn Ptr.from_raw<T: ?Discard>(addr: u64) -> Ptr<T> needs { std.Unsafe } { Ptr { addr: addr } }
+@inline(always)
 pub fn MutPtr.from_raw<T: ?Discard>(addr: u64) -> MutPtr<T> needs { std.Unsafe } { MutPtr { addr: addr } }
 
 /// The `T` C stored at this address. Reading `NULL` traps before the load instead of faulting
 /// inside it; any other bad address is C's undefined behaviour, which is what `std.Unsafe` buys.
+@inline(always)
 pub fn Ptr.read<T: std.Copy>(p: Ptr<T>) -> T needs { std.Unsafe } {
     ffi_ptr_nonnull(p.addr)
     std.rt.cell_load_at<T>(p.addr)
 }
+@inline(always)
 pub fn MutPtr.read<T: std.Copy>(p: MutPtr<T>) -> T needs { std.Unsafe } {
     ffi_ptr_nonnull(p.addr)
     std.rt.cell_load_at<T>(p.addr)
 }
 
 /// Stores `value` at this address, as C's `*p = value`.
+@inline(always)
 pub fn MutPtr.write<T: std.Copy>(p: MutPtr<T>, move value: T) needs { std.Unsafe } {
     ffi_ptr_nonnull(p.addr)
     std.rt.cell_store_at<T>(p.addr, move value)
@@ -117,20 +129,28 @@ pub fn Ptr.with<T: std.Storable + ?Discard, R: ?Discard>(p: Ptr<T>, f: |T| -> R 
 
 /// The pointer `n` elements on, as C's `p + n`: the step is `size_of<T>()` bytes, so a C
 /// array is walked in its own stride. Stepping a null pointer traps.
+@inline(always)
 pub fn Ptr.add<T: ?Discard>(p: Ptr<T>, n: u64) -> Ptr<T> needs { std.Unsafe } { Ptr { addr: ffi_ptr_step(p.addr, n, std.mem.size_of<T>()) } }
+@inline(always)
 pub fn MutPtr.add<T: ?Discard>(p: MutPtr<T>, n: u64) -> MutPtr<T> needs { std.Unsafe } { MutPtr { addr: ffi_ptr_step(p.addr, n, std.mem.size_of<T>()) } }
 
 /// The pointer `n` bytes on, regardless of `size_of<T>()`, so byte offsets stay exact on
 /// zero-sized types such as `[u8; 0]` (and opaque `()` once unit is zero-sized). Stepping a null
 /// pointer or wrapping the address space traps.
+@inline(always)
 pub fn Ptr.byte_add<T: ?Discard>(p: Ptr<T>, n: u64) -> Ptr<T> needs { std.Unsafe } { Ptr { addr: ffi_ptr_step(p.addr, n, 1u64) } }
+@inline(always)
 pub fn MutPtr.byte_add<T: ?Discard>(p: MutPtr<T>, n: u64) -> MutPtr<T> needs { std.Unsafe } { MutPtr { addr: ffi_ptr_step(p.addr, n, 1u64) } }
 
 /// Element `i` of the C array starting here, as C's `p[i]`.
+@inline(always)
 pub fn Ptr.read_at<T: std.Copy>(p: Ptr<T>, i: u64) -> T needs { std.Unsafe } { p.add(i).read() }
+@inline(always)
 pub fn MutPtr.read_at<T: std.Copy>(p: MutPtr<T>, i: u64) -> T needs { std.Unsafe } { p.add(i).read() }
+@inline(always)
 pub fn MutPtr.write_at<T: std.Copy>(p: MutPtr<T>, i: u64, move value: T) needs { std.Unsafe } { p.add(i).write(move value) }
 
+@inline(always)
 priv fn ffi_ptr_nonnull(addr: u64) requires addr != 0u64 {}
 
 /// A slice as it lies in memory, so that loading one through a cell makes `[T]` over an address.
@@ -142,6 +162,7 @@ priv fn ffi_span_addr(s: PtrSpan) -> u64 = @intrinsic("atomic_addr")
 priv fn ffi_slice_mut_at<T: ?Discard>(addr: u64) -> [T] = @intrinsic("rt_slice_mut_at")
 
 /// `addr + n * size`, trapping on a null base or a step that wraps the address space.
+@inline(always)
 @overflow(trap)
 priv fn ffi_ptr_step(addr: u64, n: u64, size: u64) -> u64 {
     ffi_ptr_nonnull(addr)
