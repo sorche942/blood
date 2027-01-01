@@ -134,19 +134,6 @@ pub fn sn_placed(node: blood.TyNode) -> bool {
     !(node is blood.TyNode.View || node is blood.TyNode.Mut || node is blood.TyNode.Fn || node is blood.TyNode.Closure || node is blood.TyNode.Never || node is blood.TyNode.Infer)
 }
 
-/// Whether `ty` mentions a linear type parameter from `generics` directly or inside a composite.
-priv fn sn_has_linear_param(types: blood.Types, ty: blood.TyId, generics: Vec<blood.SigGeneric>, depth: u64) -> bool {
-    let i = blood.Ordinal.index(ty)
-    if i >= types.nodes.len() || depth > types.nodes.len() || depth >= 32 { return true }
-    match types.nodes[i] {
-        blood.TyNode.Param { index } => index.to_u64() < generics.len() && generics[index.to_u64()].linear
-        blood.TyNode.Slice { elem } | blood.TyNode.Buf { elem } | blood.TyNode.Array { elem, .. } => sn_has_linear_param(types, elem, generics, depth + 1)
-        blood.TyNode.Tuple { items } => for x in items { if sn_has_linear_param(types, x, generics, depth + 1) { break true } } else { false }
-        blood.TyNode.Named { args, .. } => for a in args { if sn_has_linear_param(types, a, generics, depth + 1) { break true } } else { false }
-        _ => false
-    }
-}
-
 /// The sig row a `Named` type names, or None for any other type.
 priv fn sn_named_row(deps: blood.Sigs, node: blood.TyNode) -> Option<u64> {
     let blood.TyNode.Named { slot, args: _ } = node else { return Option.None }

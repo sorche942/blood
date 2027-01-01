@@ -511,12 +511,9 @@ priv fn type_lang_of(env: blood.Sigs, t: blood.Types, id: blood.TyId) -> str {
 }
 
 /// Whether `rt_slice_mut_at` may lend a `[T]` of `id` `mut`: a concrete value laid out in place
-/// (never a borrow, fn, closure, `!`, or uninstantiated type parameter), and never a linear
-/// nominal or a composite (`Tuple`, `Array`, `Slice`, `Buf`, `Named.args`, `Struct` fields,
-/// `Enum` variant payloads, or `Refined` base) holding one or a non-placed type, so a cell never
-/// hands out a second `Fd`. Reuses `blood.own.is_unique_placed` and additionally rejects any
-/// `TyNode.Param` reachable in the root type table (`owner == None`), since CFG emission runs on
-/// monomorphic types.
+/// (never a borrow, fn, closure, `!`, or uninstantiated type parameter, nor a composite holding
+/// one). Reuses `blood.own.is_unique_placed` and additionally rejects any `TyNode.Param` reachable
+/// in the root type table (`owner == None`), since CFG emission runs on monomorphic types.
 priv fn type_lendable(env: blood.Sigs, t: blood.Types, id: blood.TyId) -> bool {
     blood.own.is_unique_placed(env, t, id) && !root_ty_has_param(t, id)
 }

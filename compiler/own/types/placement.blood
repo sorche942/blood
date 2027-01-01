@@ -9,10 +9,10 @@ priv enum PlacePolicy { UniquePlaced, RtBindElem }
 priv const PLACE_DEPTH: u64 = 64
 
 /// Whether a cell may lend `ty` `mut` in place: no borrow, `fn`, closure, `!`, `Infer`, or
-/// `Variant`, and never a linear nominal or a composite (`Tuple`, `Array`, `Slice`, `Buf`,
-/// `Named.args`, `Struct` fields, `Enum` variant payloads, or `Refined` base) holding one or a
-/// non-placed type, which a second slice over the same cell would duplicate. A type parameter's
-/// `linear` is its header's, which the caller (such as intrinsic signature checking) reads.
+/// `Variant`, and no composite (`Tuple`, `Array`, `Slice`, `Buf`, `Named.args`, `Struct` fields,
+/// `Enum` variant payloads, or `Refined` base) holding one. A linear type is placed like any
+/// other: an element of a `mut` slice can be replaced but never moved out, so lending one in
+/// place consumes nothing.
 /// Callers must pass unstripped `Sigs` (no `deps.shell` entries): unlike `rt_bind_value_ok`, this
 /// walk skips the stripped-shell check.
 pub fn is_unique_placed(deps: blood.Sigs, types: blood.Types, ty: blood.TyId) -> bool {
@@ -108,10 +108,9 @@ priv fn rt_bind_elem_ok(
 
 /// Shared placement walk for `is_unique_placed` (`UniquePlaced`) and `rt_bind_elem_ok`
 /// (`RtBindElem`). Both cap depth at `PLACE_DEPTH` and memoize `(owner, type)` results;
-/// `UniquePlaced` allows any root `Param`, permits `Simd` unscanned, rejects `View`, rejects
-/// `linear` structs/enums, and skips the stripped-shell check; `RtBindElem` bounds root `Param` by
-/// `elem_generics`, scans `View`/`Simd`, and rejects `@interior_mut` (including built-in origins)
-/// and stripped shells.
+/// `UniquePlaced` allows any root `Param`, permits `Simd` unscanned, rejects `View`, and skips the
+/// stripped-shell check; `RtBindElem` bounds root `Param` by `elem_generics`, scans `View`/`Simd`,
+/// and rejects `@interior_mut` (including built-in origins) and stripped shells.
 priv fn place_at(
     policy: PlacePolicy,
     deps: blood.Sigs,
@@ -209,12 +208,8 @@ priv fn place_at(
             if policy is .RtBindElem && deps.shell(ri) is Option.Some { return false }
             let next_owner = Option.Some(r)
             match sig.node {
-                blood.SigNode.Struct { origin, fields, ownership, interior_mut, .. } => {
-                    let blocked = match policy {
-                        .UniquePlaced => ownership.is_linear()
-                        .RtBindElem => interior_mut || blood.is_interior_mut_origin(origin)
-                    }
-                    if blocked { false }
+                blood.SigNode.Struct { origin, fields, interior_mut, .. } => {
+                    if policy is .RtBindElem && (interior_mut || blood.is_interior_mut_origin(origin)) { false }
                     else if !visited.insert(r) { true }
                     else {
                         let next_sd = struct_depth + 1u32
@@ -226,12 +221,8 @@ priv fn place_at(
                         } else { true }
                     }
                 }
-                blood.SigNode.Enum { origin, variants, ownership, .. } => {
-                    let blocked = match policy {
-                        .UniquePlaced => ownership.is_linear()
-                        .RtBindElem => blood.is_interior_mut_origin(origin)
-                    }
-                    if blocked { false }
+                blood.SigNode.Enum { origin, variants, .. } => {
+                    if policy is .RtBindElem && blood.is_interior_mut_origin(origin) { false }
                     else if !visited.insert(r) { true }
                     else {
                         let next_sd = struct_depth + 1u32

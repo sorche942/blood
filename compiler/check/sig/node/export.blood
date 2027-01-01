@@ -155,7 +155,7 @@ pub fn sn_want_text(want: blood.intrinsics.Want) -> str {
         blood.intrinsics.Want.ByteBuf => "`buf<u8>`"
         blood.intrinsics.Want.Buf => "a `buf<T>`"
         blood.intrinsics.Want.Slice => "a slice `[T]`"
-        blood.intrinsics.Want.PlacedSlice => "a slice `[T]` of a value type that is never linear, a borrow, fn or closure"
+        blood.intrinsics.Want.PlacedSlice => "a slice `[T]` of a value type that is never a borrow, fn or closure"
         blood.intrinsics.Want.PlainSlice => "a plain-bytes slice `[T]` (scalar, `simd`, or fixed array thereof — never `bool`, `str`, pointers, or structs)"
         blood.intrinsics.Want.SlicePair => "`([T], [T])` of the slice's element"
         blood.intrinsics.Want.Elem => "its element `T`"
@@ -235,9 +235,6 @@ pub fn sn_intrinsic_types(intrinsic: Option<str>, params: Vec<blood.SigParam>, r
         }
         if (id is blood.intrinsics.IntrinsicId.AtomicFetchAdd || id is blood.intrinsics.IntrinsicId.AtomicFetchAddAt || id is blood.intrinsics.IntrinsicId.AtomicFetchSub || id is blood.intrinsics.IntrinsicId.AtomicFetchSubAt) && elem is Option.Some(et) && types.nodes[blood.Ordinal.index(et)] is blood.TyNode.Bool {
             fail sn_intrinsic_refusal(body, "@intrinsic(\"${op}\") requires an integer atom, not `bool`")
-        }
-        if row.ret is blood.intrinsics.Want.PlacedSlice && elem is Option.Some(et) && sn_has_linear_param(types, et, generics, 0) {
-            fail sn_intrinsic_refusal(body, "@intrinsic(\"${op}\") lends its slice `mut` in place; its element may not be linear")
         }
         if id is blood.intrinsics.IntrinsicId.SimdSwizzle {
             let ok = elem is Option.Some(et) && sn_is_u8(types, et) && lanes is Option.Some(w) && (w == 16 || w == 32 || w == 64)

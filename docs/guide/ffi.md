@@ -16,6 +16,7 @@
 - `fails { std.os.Errno }`: `< 0` fails with errno.
 - `&x`/`&mut x` (`Ptr.of(x)`/`MutPtr.of(mut x)`): `Ptr<T>`/`MutPtr<T>` to a `Copy` local, field, `mut` param, array or slice element in place, for pointers inside structs (`Info { app: &app }`). Needs `std.Unsafe`; dies with its block. `Vec`: slice first, then `&s[i]`, and pin the `Vec`. `CStr`: point at `c.as_ptr()`, not `c`.
 - `std.ffi.{Ptr, MutPtr}`: `from_raw`/`read`/`write`/arith need `std.Unsafe` (local `ffi`); `raw`/`null`/`is_null` don't. `CSize.from_u64`/`to_u64`.
+- Owners behind a C handle (any `std.Storable` `T`, e.g. a struct with a `Vec`; `malloc` `std.mem.size_of<T>()`): `p.init(move v)` moves in (old value not dropped), `p.with { mut o => o.n += 1 }` (`Ptr.with` reads) lends it in place, uncopied, unlocked and unchecked for `NULL`, `p.take()` moves out. Each may run on another thread; locking is yours.
 - `@indirect fn op(fp: u64, p: T) -> R`: no `= "sym"` or varargs; calls `fp` (`0` traps; wasm32 also traps if `fp > std.u32.MAX`). Provide beside or inside `std.Unsafe`: `provide { std.Unsafe, S } { ... }` (local `ffi`: root pkg's `main` matching manifest `entry` when set, test, or needs-free non-`signal_safe` export).
 - Handles (C ptrs/`@objc`/`@objc_super`; `@objc_class` no `Option`): `@repr(transparent) struct H { priv raw: u64 }` (`priv` required; `pkg/objc`, 1-`priv`-variant `u64` enum). `NULL`/`nil` traps `assertion_failed`; use `Option<H>`.
 - `@objc_block("once"|"repeatable") fn mk(f: A -> R) -> objc.ObjcBlock<fn(A) -> R>` (`OnceBlock` for `"once"`, no `fails`): closure param, `fn(...)` type arg. Linear 64-bit Darwin heap block; release: `objc.block_release`/`once_block_release` (`BlockSys`, `DarwinBlockRuntime`); `"once"` traps on reuse. Captures copyable (`"once"` also moves owned; no borrows/`mut`/`linear`/pinned/atomics/align>16); may run off-thread.
@@ -50,6 +51,7 @@ pub struct Quad {
 - `PKG --emit cdylib --emit-header out.h -o lib.so`: shared lib, hidden rt.
 - `PKG --emit staticlib --target ios-arm64 -o lib.a`: Apple arm64/slice, Linux x86-64/arm64 (glibc/musl, no Android). Bundles `lib_dirs` `.a`.
 - `app.tick --dev --emit dylib --state-type app.State -o t.dylib`: hot-reload (`--export-rt` host).
+- `--trap abort` (native `cdylib`/`staticlib`): a trap prints to stderr and calls `abort()` instead of returning 0, so `@export`/`@c_fn` are direct calls with no per-call `setjmp` or thread-local work.
 - Apple: `ios`/`tvos`/`visionos`/`watchos` + `-arm64`/`-sim-arm64`, `maccatalyst-arm64`. SDKs: `BLOOD_IOS_SDK`, `BLOOD_XROS_SIMULATOR_SDK`, etc.
 - `--emit-header` roots `@export`s; declares `blood_thread_enter`/`leave`, `blood_last_trap_code`/`msg`, `blood_cdylib_last_trap`. `--rt-prefix NAME` renames; non-`blood` hides `staticlib` internals (unique for 2+).
 
