@@ -15,7 +15,7 @@ test "program trap handlers and freestanding fail report omit fail-trace TLS" {
     assert !ir.contains("%FailTrace") && !ir.contains("ptr @__blood_fail)")
     assert !ir.contains("call void @_longjmp")
     let wasm_ir: str = ""
-    push_freestanding_traps_and_fail(mut wasm_ir, LlvmTarget.Wasm32Unknown, "hidden ", RtTrapOptions { unchecked: false, library: false, ignore_site: false })
+    push_freestanding_traps_and_fail(mut wasm_ir, LlvmTarget.Wasm32Unknown, "hidden ", RtTrapOptions { unchecked: false, mode: .Program, ignore_site: false })
     let want_rep = "define hidden void @__blood_fail_report() cold noreturn noinline #0 {\nentry:\n  call void @__blood_wasm_record_trap(i32 255, ptr @.rt_site) #1\n  unreachable\n}\n\n"
     assert wasm_ir.contains(want_rep) && !wasm_ir.contains("%FailTrace")
 }
@@ -42,9 +42,9 @@ test "Windows trap, blame, weak-hook, longjmp, and environ IR avoids dprintf/wea
         push_cstr_global(mut mod_ir, TRAP_BOUNDS_LOC_FMT.sym, TRAP_BOUNDS_LOC_FMT.text)
         push_cstr_global(mut mod_ir, TRAP_UTF8_HINT.sym, TRAP_UTF8_HINT.text)
         push_blame_runtime_for(mut mod_ir, "hidden ", tgt)
-        push_trap_handler_for(mut mod_ir, "hidden ", names[0], 1, true, tgt)
-        push_among_handler_for(mut mod_ir, "hidden ", true, 8, tgt)
-        push_bounds_trap_handler_for(mut mod_ir, "hidden ", true, tgt)
+        push_trap_handler_for(mut mod_ir, "hidden ", names[0], 1, .Library, tgt)
+        push_among_handler_for(mut mod_ir, "hidden ", .Library, 8, tgt)
+        push_bounds_trap_handler_for(mut mod_ir, "hidden ", .Library, tgt)
         mod_ir.push("\n${unit_attrs(UnitUnwind.None)}")
 
         assert !mod_ir.contains("@dprintf")
@@ -159,8 +159,8 @@ test "TRAP_FLAG_FATAL strips bit 7 in __blood_rt_trap and skips @__blood_export_
 
 test "push_trap_handler_for emits shared trap helper once per mode across repeated calls and mixed buffers" {
     let prog: str = ""
-    push_trap_handler_for(mut prog, "hidden ", "integer_overflow", 1, false, LlvmTarget.X86_64Linux)
-    push_trap_handler_for(mut prog, "hidden ", "bounds_check", 4, false, LlvmTarget.X86_64Linux)
+    push_trap_handler_for(mut prog, "hidden ", "integer_overflow", 1, .Program, LlvmTarget.X86_64Linux)
+    push_trap_handler_for(mut prog, "hidden ", "bounds_check", 4, .Program, LlvmTarget.X86_64Linux)
     assert std.text.count(prog, "define private void @__blood_trap_common(ptr %site, ptr %msg, i64 %fpi) cold noreturn noinline #0 {") == 1
     assert !prog.contains("@__blood_trap_common_lib")
     assert std.text.count(prog, "call void @__blood_unwind_write(") == 1
@@ -169,8 +169,8 @@ test "push_trap_handler_for emits shared trap helper once per mode across repeat
     assert prog.contains("call void @__blood_trap_common(ptr %site, ptr nonnull @.trap_str_4, i64 %fpi)")
 
     let lib: str = ""
-    push_trap_handler_for(mut lib, "hidden ", "integer_overflow", 1, true, LlvmTarget.X86_64Linux)
-    push_trap_handler_for(mut lib, "hidden ", "bounds_check", 4, true, LlvmTarget.X86_64Linux)
+    push_trap_handler_for(mut lib, "hidden ", "integer_overflow", 1, .Library, LlvmTarget.X86_64Linux)
+    push_trap_handler_for(mut lib, "hidden ", "bounds_check", 4, .Library, LlvmTarget.X86_64Linux)
     assert std.text.count(lib, "define private void @__blood_trap_common_lib(ptr %site, ptr %msg, i32 %code, i1 %fatal, i64 %fpi) cold noreturn noinline #0 {") == 1
     assert !lib.contains("@__blood_trap_common(")
     assert std.text.count(lib, "call void @__blood_unwind_write(") == 1
@@ -179,8 +179,8 @@ test "push_trap_handler_for emits shared trap helper once per mode across repeat
     assert lib.contains("call void @__blood_trap_common_lib(ptr %site, ptr nonnull @.trap_str_4, i32 4, i1 %fatal, i64 %fpi)")
 
     let mixed: str = ""
-    push_trap_handler_for(mut mixed, "hidden ", "integer_overflow", 1, true, LlvmTarget.X86_64Linux)
-    push_trap_handler_for(mut mixed, "hidden ", "bounds_check", 4, false, LlvmTarget.X86_64Linux)
+    push_trap_handler_for(mut mixed, "hidden ", "integer_overflow", 1, .Library, LlvmTarget.X86_64Linux)
+    push_trap_handler_for(mut mixed, "hidden ", "bounds_check", 4, .Program, LlvmTarget.X86_64Linux)
     assert std.text.count(mixed, "define private void @__blood_trap_common_lib(") == 1
     assert std.text.count(mixed, "define private void @__blood_trap_common(") == 1
     assert std.text.count(mixed, "call void @__blood_unwind_write(") == 2
@@ -264,19 +264,19 @@ test "trap prelude handlers emit exact prologue, catch/unwind, stderr, exit IR a
     let decode_t: str = ""
     push_site_decode_ir(mut decode_t, "t", "%site")
     let common_lib: str = ""
-    push_trap_handler_for(mut common_lib, "hidden ", "integer_overflow", 1u64, true, LlvmTarget.X86_64Linux)
+    push_trap_handler_for(mut common_lib, "hidden ", "integer_overflow", 1u64, .Library, LlvmTarget.X86_64Linux)
     let want_common_lib = "@__blood_in_trap = internal thread_local global i8 0, align 1\ndefine private void @__blood_trap_common_lib(ptr %site, ptr %msg, i32 %code, i1 %fatal, i64 %fpi) cold noreturn noinline #0 {\nentry:\n${IN_TRAP_ENTRY_IR}${decode_t}  br i1 %fatal, label %die, label %check_jmp\ncheck_jmp:\n  %jpa = call ptr @llvm.threadlocal.address.p0(ptr @__blood_export_jmp)\n%jp = load ptr, ptr %jpa, align 8\n%caught = icmp ne ptr %jp, null\nbr i1 %caught, label %jump, label %die\njump:\n${IN_TRAP_ENTER_IR}%err = call ptr @llvm.threadlocal.address.p0(ptr @__blood_export_err)\n%tcpl = call ptr @llvm.threadlocal.address.p0(ptr @__blood_trap_code)\nstore i32 %code, ptr %tcpl, align 4\nbr i1 %is_loc_t, label %jloc, label %jexp\njloc:\n%ml = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %err, i64 ${EXPORT_ERR_BYTES}, ptr nonnull @.exp_trap_loc_fmt, ptr %msg, i32 %fn_len_t, ptr %fn_name_t, ptr %loc_ptr_t)\nbr label %jfin\njexp:\n%me = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %err, i64 ${EXPORT_ERR_BYTES}, ptr nonnull @.exp_trap_fmt, ptr %msg, i32 %fn_len_t, ptr %fn_name_t, i32 %expr_id_t)\nbr label %jfin\njfin:\ncall void @__blood_export_unwind(ptr %jp)\ncall void @_longjmp(ptr %jp, i32 1)\nunreachable\ndie:\n  store i8 1, ptr %itp, align 1\nbr i1 %is_loc_t, label %ploc, label %pexp\nploc:\n%wl = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr nonnull @.trap_loc_fmt, ptr %msg, i32 %fn_len_t, ptr %fn_name_t, ptr %loc_ptr_t)\nbr label %pfin\npexp:\n%we = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr nonnull @.trap_fmt, ptr %msg, i32 %fn_len_t, ptr %fn_name_t, i32 %expr_id_t)\nbr label %pfin\npfin:\n%is_utf8 = icmp eq ptr %msg, @.trap_str_${trap_code_1based(BirTrapKind.Utf8Boundary)}\nbr i1 %is_utf8, label %putf8, label %pdone\nputf8:\n%wu8 = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr nonnull @.trap_utf8_hint)\nbr label %pdone\npdone:\n${RESTORE_ABNORMAL_IR}call void @__blood_unwind_write(i32 0, i64 0, i64 0, i64 %fpi, i64 0, i64 0)\ncall void @_exit(i32 101)\nunreachable\n}\n\ndefine hidden void @__blood_trap_integer_overflow(ptr %site) cold noreturn noinline #0 {\nentry:\n  call void @__blood_trap_integer_overflow_impl(ptr %site, i1 false)\n  unreachable\n}\n\ndefine private void @__blood_trap_integer_overflow_impl(ptr %site, i1 %fatal) cold noreturn noinline #0 {\nentry:\n  %fp = call ptr @llvm.frameaddress.p0(i32 0)\n  %fpi = ptrtoint ptr %fp to i64\n  call void @__blood_trap_common_lib(ptr %site, ptr nonnull @.trap_str_1, i32 1, i1 %fatal, i64 %fpi)\n  unreachable\n}\n\n"
     assert common_lib == want_common_lib
 
     let decode_b: str = ""
     push_site_decode_ir(mut decode_b, "b", "%site")
     let bounds_prog: str = ""
-    push_bounds_trap_handler_for(mut bounds_prog, "hidden ", false, LlvmTarget.X86_64Linux)
+    push_bounds_trap_handler_for(mut bounds_prog, "hidden ", .Program, LlvmTarget.X86_64Linux)
     let want_bounds_prog = "define hidden void @__blood_trap_bounds(ptr %site, i64 %index, i64 %len) cold noreturn noinline #0 {\nentry:\n${decode_b}br i1 %is_loc_b, label %ploc, label %pexp\nploc:\n%wl = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr nonnull @.trap_bounds_loc_fmt, ptr nonnull @.trap_str_4, i32 %fn_len_b, ptr %fn_name_b, ptr %loc_ptr_b, i64 %index, i64 %len)\nbr label %pfin\npexp:\n%we = call i32 (i32, ptr, ...) @dprintf(i32 2, ptr nonnull @.trap_bounds_fmt, ptr nonnull @.trap_str_4, i32 %fn_len_b, ptr %fn_name_b, i32 %expr_id_b, i64 %index, i64 %len)\nbr label %pfin\npfin:\n${RESTORE_ABNORMAL_IR}%fp = call ptr @llvm.frameaddress.p0(i32 0)\n%fpi = ptrtoint ptr %fp to i64\ncall void @__blood_unwind_write(i32 0, i64 0, i64 0, i64 %fpi, i64 0, i64 0)\ncall void @_exit(i32 101)\nunreachable\n}\n\n"
     assert bounds_prog == want_bounds_prog
 
     let bounds_win: str = ""
-    push_bounds_trap_handler_for(mut bounds_win, "hidden ", true, LlvmTarget.X86_64Windows)
+    push_bounds_trap_handler_for(mut bounds_win, "hidden ", .Library, LlvmTarget.X86_64Windows)
     let want_bounds_win: str = ""
     push_err_write_helper(mut want_bounds_win, "hidden ", LlvmTarget.X86_64Windows)
     want_bounds_win.push("${RT_DECL_SNPRINTF}\ndeclare void @longjmp(ptr, i32) noreturn nounwind\n@__blood_in_trap = internal thread_local global i8 0, align 1\ndefine hidden void @__blood_trap_bounds(ptr %site, i64 %index, i64 %len) cold noreturn noinline #0 {\nentry:\n  %ebuf = alloca [512 x i8], align 16\n${IN_TRAP_ENTRY_IR}${decode_b}  %jpa = call ptr @llvm.threadlocal.address.p0(ptr @__blood_export_jmp)\n%jp = load ptr, ptr %jpa, align 8\n%caught = icmp ne ptr %jp, null\nbr i1 %caught, label %jump, label %die\njump:\n${IN_TRAP_ENTER_IR}%err = call ptr @llvm.threadlocal.address.p0(ptr @__blood_export_err)\n%tcpb = call ptr @llvm.threadlocal.address.p0(ptr @__blood_trap_code)\nstore i32 4, ptr %tcpb, align 4\nbr i1 %is_loc_b, label %jloc, label %jexp\njloc:\n%ml = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %err, i64 ${EXPORT_ERR_BYTES}, ptr nonnull @.exp_trap_bounds_loc_fmt, ptr nonnull @.trap_str_4, i32 %fn_len_b, ptr %fn_name_b, ptr %loc_ptr_b, i64 %index, i64 %len)\nbr label %jfin\njexp:\n%me = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %err, i64 ${EXPORT_ERR_BYTES}, ptr nonnull @.exp_trap_bounds_fmt, ptr nonnull @.trap_str_4, i32 %fn_len_b, ptr %fn_name_b, i32 %expr_id_b, i64 %index, i64 %len)\nbr label %jfin\njfin:\ncall void @__blood_export_unwind(ptr %jp)\ncall void @longjmp(ptr %jp, i32 1)\nunreachable\ndie:\n  store i8 1, ptr %itp, align 1\nbr i1 %is_loc_b, label %ploc, label %pexp\nploc:\n")
@@ -287,7 +287,7 @@ test "trap prelude handlers emit exact prologue, catch/unwind, stderr, exit IR a
     assert bounds_win == want_bounds_win
 
     let among_wasi: str = ""
-    push_among_handler_for(mut among_wasi, "hidden ", true, 4u64, LlvmTarget.Wasm32Wasi)
+    push_among_handler_for(mut among_wasi, "hidden ", .Library, 4u64, LlvmTarget.Wasm32Wasi)
     assert among_wasi.contains("\n%jpa = call ptr @llvm.threadlocal.address.p0(ptr @__blood_export_jmp)\n")
     assert among_wasi.contains("\n%tcpa = call ptr @llvm.threadlocal.address.p0(ptr @__blood_trap_code)\nstore i32 1, ptr %tcpa, align 4\n")
     assert among_wasi.contains("ptr nonnull @.trap_str_1") && !among_wasi.contains("@.trap_str_0")

@@ -357,12 +357,16 @@ pub fn qv2_link_refusal(kind: blood.drive_core.LinkKind, target: str, emit_heade
 
 /// A closed library image's runtime and entry ABI: a C-callable library bundles the hidden
 /// runtime, `--export-rt` keeps the host's process, and `--dylib` publishes a shared image.
-pub fn qv2_target_program(move prog: blood.query.ClosedBundle, kind: blood.drive_core.LinkKind) -> blood.query.ClosedBundle {
+/// `trap` is a C-callable library's `--trap`; no other kind has one.
+pub fn qv2_target_program(move prog: blood.query.ClosedBundle, kind: blood.drive_core.LinkKind, trap: blood.drive_core.TrapPolicy = .Return) -> blood.query.ClosedBundle {
     prog.rt_mode = match kind {
         blood.drive_core.LinkKind.Executable => compiler.RtMode.Program
         blood.drive_core.LinkKind.HostExport => compiler.RtMode.HostExport
         blood.drive_core.LinkKind.Dylib => compiler.RtMode.Shared
-        blood.drive_core.LinkKind.CDylib | blood.drive_core.LinkKind.StaticLib => compiler.RtMode.Library
+        blood.drive_core.LinkKind.CDylib | blood.drive_core.LinkKind.StaticLib => match trap {
+            .Return => compiler.RtMode.Library
+            .Abort => compiler.RtMode.LibraryAbort
+        }
     }
     prog.entry_abi = if blood.drive_core.link_is_embedded_library(kind) { compiler.EntryAbi.Library } else { compiler.EntryAbi.Program }
     prog

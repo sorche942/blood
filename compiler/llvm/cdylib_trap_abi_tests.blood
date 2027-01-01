@@ -131,6 +131,27 @@ test "a library @export or @c_fn arms its own trap boundary under an outer one, 
         assert out.contains("OK")
     }
 }
+/// `--trap abort`: an entry whose body opens an arena, and would take the full frame in every
+/// other mode, is a bare call that reads no thread-local.
+test "an @export or @c_fn in a LibraryAbort build is a bare public call, with no boundary, frame or thread-local read" {
+    let m = unit_empty_module()
+    m.refs = [tcallee(0xAB1)]
+    m.types = [BirTypeNode.Unit, BirTypeNode.Scalar { scalar: BirScalar.U64 }]
+    m.names = [BirName { def: 0, name: "demo.draw" }]
+    let f = test_exp_fn(0, 1, 1, 1, BirLiteral.Scalar { scalar: BirScalar.U64, bits: 7 }, "demo_draw")
+    f.uses_arena = true
+    m.functions = [BirFunctionEntry { def: 0, function: f.clone() }]
+    for (target, dll) in [(LlvmTarget.Aarch64Linux, ""), (LlvmTarget.X86_64Linux, ""), (LlvmTarget.Aarch64MacOs, ""), (LlvmTarget.X86_64Windows, "dllexport ")] {
+        let memo = emit_memo_for(m, target)
+        begin_tracking(mut memo, target)
+        let abi = for_function(m, mut memo.abi, f)
+        let e = Emit { memo, md: module_metadata(false), traps: trap_table(), glue: Vec.new(), flags: unit_flags(), bounds: BoundsPolicy.Checked }
+        let w = emit_export_wrapper_at(m, mut e, target, f, abi, "@impl_draw", "u", "demo_draw", StepCount.Off, [], .LibraryAbort)?
+        assert w.contains("define ${dll}ccc i64 @demo_draw(") && w.contains("call fastcc i64 @impl_draw(i64 %p0, i64 %p1)")
+        for mark in ["setjmp", "threadlocal", "@__blood_", "alloca", "personality"] { assert !w.contains(mark) }
+    }
+}
+
 /// `@c_fn("sym", signal_safe: true)` is the one C entry a signal handler may run: in every
 /// `RtMode` its wrapper is the bare `call fastcc`, with no `setjmp` firewall, export frame, arena
 /// or thread-local read, even for a body that would otherwise take the full frame. The same body

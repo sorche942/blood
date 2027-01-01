@@ -11,7 +11,11 @@ namespace compiler;
 pub enum RtMode {
     Program, Library, HostExport, Shared,
     /// Hidden Program symbols and process exits, but dlopen-safe TLS.
-    Resident
+    Resident,
+    /// A `--cdylib` / `--staticlib` built with `--trap abort`: `Library` linkage and TLS, but a trap
+    /// prints its line and calls `abort()`, so no entry carries a trap boundary, an export frame or
+    /// thread-local bookkeeping. A foreign exception must not cross one of its entries.
+    LibraryAbort
 }
 
 /// What a `UnitRtDecl` row declares, stated directly by the `RT_SIGS` shape that built it.

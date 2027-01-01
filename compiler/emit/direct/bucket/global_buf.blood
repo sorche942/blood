@@ -576,7 +576,7 @@ priv fn emit_buf_dirty_callers(off: Vec<u64>, edges: Vec<u64>, i: u64, max: u64,
 }
 
 /// Whole-program greatest fixed point for `clean_buf_params` and `never_static_params` across all
-/// shards of a closed `Release` link (`RtMode.Program` or `RtMode.Library`, where non-`@export`
+/// shards of a closed `Release` link (`RtMode.Program` or a C library mode, where non-`@export`
 /// definitions have `hidden` visibility and `walks_all` answers `emit_direct_plan_walks_all` once
 /// for release leaf planning). Never seeds `never_static` on plan roots, `@export`/`@c_fn`,
 /// runtime bindings or `std.rt.*` entries, callees of live un-emitted plan nodes, step-counted
@@ -596,7 +596,7 @@ priv fn emit_direct_global_buf_facts_walked(
 
 /// Whether closed-world release buffer-fact analysis applies to `(inp, walks_all, n)`.
 priv fn emit_buf_facts_enabled(inp: DirectEmitInput, walks_all: bool, n: u64) -> bool {
-    let closed_mode = inp.table.rt_mode is compiler.RtMode.Program || inp.table.rt_mode is compiler.RtMode.Library
+    let closed_mode = inp.table.rt_mode is .Program | .Library | .LibraryAbort
     inp.purpose is blood.drive_core.EmitPurpose.Release && closed_mode && walks_all && n > 0u64
 }
 

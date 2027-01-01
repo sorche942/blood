@@ -1538,7 +1538,7 @@ fn qv2_artifacts(
             }
         }
         if prefetched.len() == 0 { prefetched = Map.new() }
-        let .Build { out, dev, emit_ir, emit_header, rt_prefix, .. } = env.cmd else { fail HostRefusal { text: "expected a build request" } }
+        let .Build { out, dev, emit_ir, emit_header, rt_prefix, trap, .. } = env.cmd else { fail HostRefusal { text: "expected a build request" } }
         product.warnings = []
         if native_simulation_warning(link, env.request) is .Some(warning) { product.warnings.push(warning) }
         // Bankless IR export writes every shard and its bootstrap files without compiling objects.
@@ -1548,7 +1548,7 @@ fn qv2_artifacts(
             let prog = try { cs.closed_with_link(root.product, link)? } catch {
                 why => fail HostRefusal { text: "${root.name}: ${qv2_query_fault_text(why)}" }
             }
-            let library_prog = qv2_target_program(prog, env.shape.kind)
+            let library_prog = qv2_target_program(prog, env.shape.kind, trap)
             if release_dbg_warning(link, library_prog, .EmitIr) is .Some(warning) { product.warnings.push(warning) }
             blood.drive_core.advance_span(mut prof, mut phase, .ReleaseForEmit)
             release_session_for_emit(mut cs, mut link)
@@ -1717,7 +1717,7 @@ fn qv2_artifacts(
             sites = ImportSites {}
             .None
         }
-        let library = qv2_target_program(prog, env.shape.kind)
+        let library = qv2_target_program(prog, env.shape.kind, trap)
         let is_wasm = (try blood.drive_core.Target.parse_or_host(triple)).ok() is Option.Some(pt) && pt.is_wasm()
         let native_spec: blood.emit.NativeLinkSpec = if is_wasm {
             let reached = qv2_reached_packages(link, env.program.pkgs, env.program.names)

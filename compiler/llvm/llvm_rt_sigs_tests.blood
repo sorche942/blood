@@ -1077,18 +1077,18 @@ test "EXPORT_ERR_BYTES and EXPORT_ERR_JOIN_CAP stay in parity across RT_SIGS, tr
         let ptr = target_ptr_width(target)
         let szt = if ptr is PtrWidth.B32 { "i32" } else { "i64" }
         let among: str = ""
-        push_among_handler_for(mut among, "hidden ", true, ptr_bytes(ptr), target)
+        push_among_handler_for(mut among, "hidden ", .Library, ptr_bytes(ptr), target)
         assert among.contains("@snprintf(ptr %err, ${szt} 1024,")
         assert among.contains("sub ${szt} 1024,")
         assert among.contains("icmp ult i32 %jat, 1000")
         assert among.contains("i32 %jat, i32 1000")
 
         let trap: str = ""
-        push_trap_handler_for(mut trap, "hidden ", "integer_overflow", 1u64, true, target)
+        push_trap_handler_for(mut trap, "hidden ", "integer_overflow", 1u64, .Library, target)
         assert trap.contains("@snprintf(ptr %err, ${szt} 1024,")
 
         let bounds: str = ""
-        push_bounds_trap_handler_for(mut bounds, "hidden ", true, target)
+        push_bounds_trap_handler_for(mut bounds, "hidden ", .Library, target)
         assert bounds.contains("@snprintf(ptr %err, ${szt} 1024,")
     }
 

@@ -1429,6 +1429,7 @@ priv fn sample_argv_for_flag(verb: str, flag: str) -> Vec<str> {
         if flag == "--pgo" { return ["build", "app.main", "-o", "out", "--pgo", "generate"] }
         if flag == "--emit-header" { return ["build", "app.main", "-o", "out", "--cdylib", "--emit-header", "a.h"] }
         if flag == "--rt-prefix" { return ["build", "app.main", "-o", "out", "--cdylib", "--rt-prefix", "app"] }
+        if flag == "--trap" { return ["build", "app.main", "-o", "out", "--cdylib", "--trap", "abort"] }
         if flag == "--state-type" { return ["build", "app.main", "-o", "out", "--state-type", "app.S"] }
         if flag == "--target" { return ["build", "app.main", "-o", "out", "--target", "x86_64-unknown-linux-gnu"] }
         if flag == "--wasm-stack-size" { return ["build", "app.main", "-o", "out.wasm", "--target", "wasm32-unknown-unknown", "--wasm-stack-size", "2097152"] }
@@ -2524,6 +2525,7 @@ test "cli_parse: build --std-store rejects all other build-local flags and keeps
         ("--staticlib", ["build", "--std-store", "/tmp/ss", "--staticlib"]),
         ("--emit-header", ["build", "--std-store", "/tmp/ss", "--emit-header", "a.h"]),
         ("--rt-prefix", ["build", "--std-store", "/tmp/ss", "--rt-prefix", "app"]),
+        ("--trap", ["build", "--std-store", "/tmp/ss", "--trap", "abort"]),
         ("--state-type", ["build", "--std-store", "/tmp/ss", "--state-type", "app.S"]),
         ("--target", ["build", "--std-store", "/tmp/ss", "--target", "x86_64-unknown-linux-gnu"]),
         ("--wasm-stack-size", ["build", "--std-store", "/tmp/ss", "--wasm-stack-size", "2097152"]),
@@ -2701,6 +2703,20 @@ test "cli_parse: build --emit selects output kind, conflicts with legacy flags, 
     match pa(["build", "app.main", "-o", "out", "--emit=staticlib", "--rt-prefix", "app"])?.cmd {
         Command.Build { kind, rt_prefix, .. } => assert kind is blood.drive_core.LinkKind.StaticLib && rt_prefix == "app"
         _ => assert false
+    }
+    for emit in ["cdylib", "staticlib"] {
+        assert pa(["build", "app", "-o", "out", "--emit=$emit", "--trap", "abort"])?.cmd is .Build { trap: .Abort, .. }
+        assert pa(["build", "app", "-o", "out", "--emit=$emit", "--trap", "return"])?.cmd is .Build { trap: .Return, .. }
+        assert pa(["build", "app", "-o", "out", "--emit=$emit"])?.cmd is .Build { trap: .Return, .. }
+    }
+    let bads: Vec<Vec<str>> = [
+        ["build", "app", "-o", "out", "--trap", "abort"],
+        ["build", "app", "-o", "out", "--emit", "dylib", "--trap", "abort"],
+        ["build", "app", "-o", "out", "--emit", "cdylib", "--trap", "exit"],
+        ["build", "app", "-o", "out", "--emit", "cdylib", "--trap", "abort", "--target", "wasm32-unknown-unknown"],
+    ]
+    for bad in bads {
+        assert try { let _ = pa(bad)?; false } catch { CliError.BadOperand { verb: "build", .. } => true, _ => ? }
     }
     assert try { let _ = pa(["build", "app.main", "-o", "out", "--emit=dylib", "--emit-header", "a.h"])?; false } catch {
         CliError.BadOperand { verb: "build", arg: "--emit-header", refusal: true, .. } => true

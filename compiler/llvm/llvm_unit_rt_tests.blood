@@ -1300,6 +1300,13 @@ test "native program runtime registers the thread-exit hook and flushes on C thr
         assert ir.contains("${key_call}ptr @__blood_arena_thread_dtor)")
         assert ir.contains(dtor_plain)
     }
+    // `--trap abort`: a library's thread-exit hook and host API, over traps that end the process.
+    let quit = program_rt_with_flush("x86_64-unknown-linux-gnu", .LibraryAbort, bf)?
+    assert quit.contains(dtor_plain) && quit.contains("${key_call}ptr @__blood_arena_thread_dtor)")
+    assert quit.contains("define i32 @blood_thread_enter()") && quit.contains("define i32 @blood_last_trap_code() nounwind #0 {\nentry:\n  ret i32 0\n}")
+    assert quit.contains("call i32 (i32, ptr, ...) @dprintf(i32 2, ptr nonnull @.trap_loc_fmt,") && quit.contains("call void @abort()\nunreachable\n}")
+    // No boundary, no record, no signal handler or constructor in someone else's process.
+    for gone in ["@_exit(i32 101)", "@__blood_export_jmp", "@__blood_export_err", "@__blood_trap_guard_reset", "@llvm.global_ctors", "thread_local(initialexec)"] { assert !quit.contains(gone) }
     assert host.contains("define void @__blood_arena_thread_attach()")
     assert std.text.count(ma, tlv_call) == 1
     assert ma.contains("call i32 @pthread_main_np()")

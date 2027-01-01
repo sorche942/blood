@@ -30,7 +30,7 @@ pub const PREEMPT_DEF_ZERO: str = "@blood_preempt_zero = internal constant i64 0
 /// Returns `true` iff `f` may safely emit cooperative preemption safepoints.
 priv fn preempt_fn_eligible(target: LlvmTarget, rt_mode: RtMode, f: BirFunction, fe: FnEmitter, unit_name: str, is_runtime_internal: bool) -> bool {
     (target_ptr_width(target) is PtrWidth.B64)
-        && !(rt_mode is RtMode.Library)
+        && !(rt_mode is .Library | .LibraryAbort)
         && (fe.steps is StepCount.Off)
         && !f.signal_safe
         && (f.export_name is Option.None)

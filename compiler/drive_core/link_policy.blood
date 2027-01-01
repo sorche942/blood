@@ -237,6 +237,12 @@ priv fn link_flags_target(target: Target, purpose: EmitPurpose, flavor: LinkFlav
 @derive(Eq, bind.Pack, Copy)
 pub enum LtoMode { Off, Thin, Full }
 
+/// What a trap inside a native C library does (`--trap`). `Return` refuses the one call: its
+/// `@export` answers zero and `blood_last_trap_code()` says why. `Abort` prints the trap and calls
+/// `abort()`, which leaves every `@export` and `@c_fn` a direct call into its body.
+@derive(Eq, bind.Pack, Copy)
+pub enum TrapPolicy { Return, Abort }
+
 /// The LTO `opt_in` (`BLOOD_LTO`) and `opt_out` (`BLOOD_NO_LTO`) ask for: an opt-out that is on
 /// wins; `full` (any case) is `Full`; `thin` or any on-switch (`1`, `true`, `on`, `yes`) is
 /// `Thin`; anything else is `Off`. The compile flags and the link flags read this one answer, so

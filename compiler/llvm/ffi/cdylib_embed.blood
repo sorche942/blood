@@ -42,6 +42,12 @@
 /// build with `--rt-prefix <p>` publishes them as `<p>_thread_enter` ... `<p>_cdylib_last_trap`
 /// instead (the link aliases them and keeps the `blood_` spellings local), so two Blood libraries
 /// in one process each keep their own surface (`blood.drive_core.cdylib_host_hooks_for`).
+///
+/// **`--trap abort` ([[RtMode.LibraryAbort]]) drops the second guarantee.** A trap prints its line
+/// and calls `abort()`, so every `@export` and `@c_fn` is a bare call into its body. A foreign
+/// thread still keeps its arena: the body's own `provide` rewinds the watermark, and the exit hook
+/// bound at the first allocation gives the block back. The five host entry points stay, and the
+/// three trap records answer "no trap", since a caller that can ask never saw one.
 namespace compiler;
 
 /// `--cdylib` / `--staticlib` on a native target: keep the foreign thread's arena and arm the trap
@@ -67,7 +73,7 @@ priv fn thread_exit_attach(target: LlvmTarget) -> bool {
 /// thread-exit destructor.
 pub fn thread_exit_hook(mode: RtMode, target: LlvmTarget) -> bool {
     thread_exit_attach(target) && match mode {
-        .Program | .Library | .HostExport | .Resident => true
+        .Program | .Library | .HostExport | .Resident | .LibraryAbort => true
         .Shared => false
     }
 }
@@ -194,12 +200,20 @@ pub fn write_trap_guard_reset(mut out: str, link: str) {
 /// - `i32 blood_last_trap_code(void)` is the last refused call's 1-based trap kind, 0 for none.
 /// - `const char *blood_last_trap_msg(void)` is its 1 KiB message on this thread (never null).
 /// - `i32 blood_cdylib_last_trap(void)` is 1 when the last `@export` call here was refused.
-pub fn write_embed_api(mut out: str, target: LlvmTarget, buf_flush: Option<UnitSym>) {
+/// Without `records` (`--trap abort`) no call is ever refused, so those three answer 0, "" and 0.
+pub fn write_embed_api(mut out: str, target: LlvmTarget, buf_flush: Option<UnitSym>, records: bool = true) {
     let dll = embed_dll(target)
     let flush_call = buf_flush_call_ir(buf_flush)
     out.push("define ${dll}i32 @blood_thread_enter() nounwind #0 {\nentry:\n  call void @__blood_arena_thread_attach()\n  ret i32 0\n}\n\n")
     out.push("define ${dll}void @blood_thread_leave() nounwind #0 {\n")
     out.push("entry:\n  call void @__blood_arena_foreign_exit()\n${flush_call}  ret void\n}\n\n")
+    if !records {
+        out.push("@.no_trap_msg = private unnamed_addr constant [1 x i8] zeroinitializer, align 1\n")
+        out.push("define ${dll}i32 @blood_last_trap_code() nounwind #0 {\nentry:\n  ret i32 0\n}\n\n")
+        out.push("define ${dll}ptr @blood_last_trap_msg() nounwind #0 {\nentry:\n  ret ptr @.no_trap_msg\n}\n\n")
+        out.push("define ${dll}i32 @blood_cdylib_last_trap() nounwind #0 {\nentry:\n  ret i32 0\n}\n\n")
+        return
+    }
     out.push("define ${dll}i32 @blood_last_trap_code() nounwind #0 {\nentry:\n  %cp = call ptr @llvm.threadlocal.address.p0(ptr @__blood_trap_code)\n  %c = load i32, ptr %cp, align 4\n  ret i32 %c\n}\n\n")
     out.push("define ${dll}ptr @blood_last_trap_msg() nounwind #0 {\nentry:\n  %ep = call ptr @llvm.threadlocal.address.p0(ptr @__blood_export_err)\n  ret ptr %ep\n}\n\n")
     out.push("define ${dll}i32 @blood_cdylib_last_trap() nounwind #0 {\nentry:\n  %cp = call ptr @llvm.threadlocal.address.p0(ptr @__blood_trap_code)\n  %c = load i32, ptr %cp, align 4\n  %any = icmp ne i32 %c, 0\n  %r = zext i1 %any to i32\n  ret i32 %r\n}\n\n")
@@ -218,13 +232,14 @@ priv fn write_thread_exit_runtime(
 }
 
 /// Every `--cdylib` runtime piece above in one place, called from the runtime unit after
-/// `write_arena_foreign_exit` (whose new `@__blood_arena_scratch_reset` it reuses).
+/// `write_arena_foreign_exit` (whose new `@__blood_arena_scratch_reset` it reuses). `firewall` is
+/// [[cdylib_firewall]]: a library without it keeps no trap record.
 pub fn write_cdylib_embed_runtime(
-    mut out: str, link: str, target: LlvmTarget, buf_flush: Option<UnitSym>,
+    mut out: str, link: str, target: LlvmTarget, buf_flush: Option<UnitSym>, firewall: bool = true,
 ) {
     write_thread_exit_runtime(mut out, link, target, buf_flush)
-    write_trap_guard_reset(mut out, link)
-    write_embed_api(mut out, target, buf_flush)
+    if firewall { write_trap_guard_reset(mut out, link) }
+    write_embed_api(mut out, target, buf_flush, firewall)
 }
 
 /// Borrowed names of one [[unwind_store_lo_insts]] emission.

@@ -193,21 +193,24 @@ pub const RT_SITE_CHARGE_ONLY: u64 = 1
 pub struct RtTrapOptions {
     /// Skip the `bounds_check` arm body: the program was proved bounds-safe.
     unchecked: bool
-    /// Call `@__blood_trap_<name>_impl` handlers forwarding bit 7 (`std.rt.TRAP_FLAG_FATAL`) as
-    /// `%is_fatal`: only fatal traps bypass `@__blood_export_jmp` recovery, non-fatal traps remain recoverable.
-    library: bool
+    /// `Library` calls `@__blood_trap_<name>_impl` handlers forwarding bit 7
+    /// (`std.rt.TRAP_FLAG_FATAL`) as `%is_fatal`: only fatal traps bypass `@__blood_export_jmp`
+    /// recovery, non-fatal traps remain recoverable.
+    mode: TrapBodyMode
     /// Report every trap at `@.rt_site` without turning the `site` word into a pointer (a native
     /// comptime library, whose sites are folded VM integers).
     ignore_site: bool
 }
 
 /// `@__blood_rt_trap(i8 kind, i64 site)`: one arm per trap kind, in `TrapKind::ALL` order.
-/// Bit 7 (`std.rt.TRAP_FLAG_FATAL`) is stripped before dispatch; when `opts.library` is true it is
+/// Bit 7 (`std.rt.TRAP_FLAG_FATAL`) is stripped before dispatch; when `opts.mode` is `Library` it is
 /// forwarded as `%is_fatal` to `@__blood_trap_<name>_impl`, so only fatal traps bypass
 /// `@__blood_export_jmp` recovery (non-fatal traps remain recoverable). When `opts.ignore_site` is
 /// true the `site` word is never turned into a pointer: every trap reports at `@.rt_site` (a native
 /// comptime library, whose sites are folded VM integers).
 pub fn push_rt_trap(mut out: str, link: str, opts: RtTrapOptions) {
+    let library = opts.mode is .Library
+    ensure_trap_exit_decl(mut out, opts.mode)
     let names = trap_names()
     let arms: str = ""
     let cases: str = ""
@@ -218,19 +221,19 @@ pub fn push_rt_trap(mut out: str, link: str, opts: RtTrapOptions) {
         cases.push("i8 $code, label %k$code")
         if opts.unchecked && names[i] == "bounds_check" {
             arms.push("k$code:\n  unreachable\n")
-        } else if opts.library {
+        } else if library {
             arms.push("k$code:\n  call void @__blood_trap_${names[i]}_impl(ptr %p, i1 %is_fatal)\n  unreachable\n")
         } else {
             arms.push("k$code:\n  call void @__blood_trap_${names[i]}(ptr %p)\n  unreachable\n")
         }
     }
-    let fatal_ir: str = if opts.library { "  %is_fatal = icmp slt i8 %kind, 0\n" } else { "" }
+    let fatal_ir: str = if library { "  %is_fatal = icmp slt i8 %kind, 0\n" } else { "" }
     push_cstr_global(mut out, "@.rt_site_name", "<std.rt>")
     out.push("@.rt_site = private unnamed_addr constant { i32, i32 } { i32 trunc (i64 sub (i64 ptrtoint (ptr @.rt_site_name to i64), i64 ptrtoint (ptr @.rt_site to i64)) to i32), i32 0 }, align 4\n")
     let site_ir: str = if opts.ignore_site { "  %p = getelementptr inbounds i8, ptr @.rt_site, i64 0\n" } else {
         "  %is_null = icmp ule i64 %site, $RT_SITE_CHARGE_ONLY\n  %given = inttoptr i64 %site to ptr\n  %p = select i1 %is_null, ptr @.rt_site, ptr %given\n"
     }
-    out.push("define ${link}void @__blood_rt_trap(i8 %kind, i64 %site) cold noreturn noinline #0 {\nentry:\n${site_ir}${fatal_ir}  %code = and i8 %kind, $mask\n  switch i8 %code, label %bad [$cases]\nbad:\n  call void @_exit(i32 101)\n  unreachable\n")
+    out.push("define ${link}void @__blood_rt_trap(i8 %kind, i64 %site) cold noreturn noinline #0 {\nentry:\n${site_ir}${fatal_ir}  %code = and i8 %kind, $mask\n  switch i8 %code, label %bad [$cases]\nbad:\n  ${trap_exit_ir(opts.mode)}\n  unreachable\n")
     out.push(arms)
     out.push("}\n")
 }
@@ -352,16 +355,27 @@ pub fn state_cells() -> Vec<StateCell> {
 priv const TRAP_FRAME_ADDR_IR: str = "%fp = call ptr @llvm.frameaddress.p0(i32 0)\n%fpi = ptrtoint ptr %fp to i64\n"
 priv const TRAP_UNWIND_WRITE_IR: str = "call void @__blood_unwind_write(i32 0, i64 0, i64 0, i64 %fpi, i64 0, i64 0)\n"
 
+/// How a native trap ends. `Program` prints the trap and exits 101, and `Abort` prints it and calls
+/// `abort()` (`--trap abort`). `Library` jumps to the `@export` boundary that is armed, when one is.
 @derive(Copy)
-priv enum TrapBodyMode { Program, Library }
+pub enum TrapBodyMode { Program, Library, Abort }
+
+/// The call that ends the process after a trap's line is written.
+priv fn trap_exit_ir(mode: TrapBodyMode) -> str {
+    match mode {
+        .Program | .Library => "call void @_exit(i32 101)"
+        .Abort => "call void @abort()"
+    }
+}
+
+/// Declares what [[trap_exit_ir]] calls, where the runtime's own C declarations do not.
+priv fn ensure_trap_exit_decl(mut out: str, mode: TrapBodyMode) {
+    if mode is .Abort { ensure_rt_decl(mut out, "@abort", "declare void @abort() cold noreturn nounwind") }
+}
 
 @derive(Copy)
 priv enum TrapCatchGuard { Always, SkipFatal }
 priv struct TrapCatchSpec { guard: TrapCatchGuard, jpa_indent: str, tcp_reg: str, code: str, longjmp: str, body: str }
-
-priv fn trap_mode_for(library: bool) -> TrapBodyMode {
-    if library { TrapBodyMode.Library } else { TrapBodyMode.Program }
-}
 
 priv fn trap_code_1based(kind: BirTrapKind) -> u64 { trap_code(kind) + 1u64 }
 
@@ -468,6 +482,7 @@ priv fn push_trap_handler_head(mut out: str, decl_link: str, fn_link: str, sig: 
     let is_lib = mode is TrapBodyMode.Library
     let lj = if is_lib { longjmp_sym_for(mut out, target) } else { "@_longjmp" }
     if is_lib { ensure_in_trap_global(mut out) }
+    ensure_trap_exit_decl(mut out, mode)
     if target_is_wasm(target) { ensure_wasm_latch_runtime(mut out, decl_link) }
     out.push("define ${fn_link}void ${sig} cold noreturn noinline #0 {\nentry:\n")
     if target_is_wasm(target) { out.push("  $WASM_LATCH_RETIRE_IR\n") }
@@ -498,8 +513,7 @@ priv fn push_err_fmt_ir(mut out: str, target: LlvmTarget, win_id: str, posix_reg
 }
 
 /// `blood trap: integer_overflow in f (expr 12 or expr 15: ...)`, kept for shared runtime ABI.
-pub fn push_among_handler_for(mut out: str, link: str, library: bool, pal: u64, target: LlvmTarget) {
-    let mode = trap_mode_for(library)
+pub fn push_among_handler_for(mut out: str, link: str, mode: TrapBodyMode, pal: u64, target: LlvmTarget) {
     let d = trap_code_1based(BirTrapKind.IntegerOverflow)
     push_cstr_global(mut out, "@.trap_among_head", "blood trap: %s in %.*s (expr %d")
     push_cstr_global(mut out, "@.trap_among_loc_head", "blood trap: %s in %.*s (%s")
@@ -530,7 +544,7 @@ pub fn push_among_handler_for(mut out: str, link: str, library: bool, pal: u64, 
     push_err_fmt_ir(mut out, target, "be", "%w_e", "ptr nonnull @.trap_among_or, i32 %e")
     out.push("br label %body_done\nbody_done:\n%i1 = add i32 %i, 1\nbr label %head\ntail:\n")
     push_err_fmt_ir(mut out, target, "tl", "%wt", "ptr nonnull @.trap_among_tail")
-    out.push("${RESTORE_ABNORMAL_IR}${TRAP_FRAME_ADDR_IR}${TRAP_UNWIND_WRITE_IR}call void @_exit(i32 101)\nunreachable\n}\n\n")
+    out.push("${RESTORE_ABNORMAL_IR}${TRAP_FRAME_ADDR_IR}${TRAP_UNWIND_WRITE_IR}${trap_exit_ir(mode)}\nunreachable\n}\n\n")
 }
 
 @derive(Copy)
@@ -539,7 +553,7 @@ priv enum TrapBodyKind { Common, Bounds { code: u64 } }
 priv fn trap_common_sym(mode: TrapBodyMode) -> str {
     match mode {
         TrapBodyMode.Library => "@__blood_trap_common_lib"
-        TrapBodyMode.Program => "@__blood_trap_common"
+        TrapBodyMode.Program | .Abort => "@__blood_trap_common"
     }
 }
 
@@ -549,7 +563,7 @@ priv fn push_trap_body(mut out: str, link: str, mode: TrapBodyMode, target: Llvm
             let sym = trap_common_sym(mode)
             let sig = match mode {
                 TrapBodyMode.Library => "${sym}(ptr %site, ptr %msg, i32 %code, i1 %fatal, i64 %fpi)"
-                TrapBodyMode.Program => "${sym}(ptr %site, ptr %msg, i64 %fpi)"
+                TrapBodyMode.Program | .Abort => "${sym}(ptr %site, ptr %msg, i64 %fpi)"
             }
             push_trap_handler_head(mut out, link, "private ", sig, mode, target)
         }
@@ -595,10 +609,10 @@ priv fn push_trap_body(mut out: str, link: str, mode: TrapBodyMode, target: Llvm
         TrapBodyKind.Bounds { .. } => out.push(TRAP_FRAME_ADDR_IR)
         TrapBodyKind.Common => ()
     }
-    out.push("${TRAP_UNWIND_WRITE_IR}call void @_exit(i32 101)\nunreachable\n}\n\n")
+    out.push("${TRAP_UNWIND_WRITE_IR}${trap_exit_ir(mode)}\nunreachable\n}\n\n")
 }
 
-/// Shared trap body emitted lazily once per module for program (`@__blood_trap_common`) or
+/// Shared trap body emitted lazily once per module for program or abort (`@__blood_trap_common`) or
 /// library/host-export (`@__blood_trap_common_lib`) handlers so the 21 `@__blood_trap_<name>`
 /// entry stubs stay thin wrappers.
 priv fn ensure_trap_common_helper(mut out: str, link: str, mode: TrapBodyMode, target: LlvmTarget) {
@@ -607,8 +621,7 @@ priv fn ensure_trap_common_helper(mut out: str, link: str, mode: TrapBodyMode, t
     push_trap_body(mut out, link, mode, target, TrapBodyKind.Common)
 }
 
-pub fn push_trap_handler_for(mut out: str, link: str, name: str, d: u64, library: bool, target: LlvmTarget) {
-    let mode = trap_mode_for(library)
+pub fn push_trap_handler_for(mut out: str, link: str, name: str, d: u64, mode: TrapBodyMode, target: LlvmTarget) {
     ensure_trap_common_helper(mut out, link, mode, target)
     if mode is TrapBodyMode.Library {
         out.push("define ${link}void @__blood_trap_$name(ptr %site) cold noreturn noinline #0 {\nentry:\n  call void @__blood_trap_${name}_impl(ptr %site, i1 false)\n  unreachable\n}\n\n")
@@ -619,8 +632,7 @@ pub fn push_trap_handler_for(mut out: str, link: str, name: str, d: u64, library
 }
 
 /// Bounds-check trap handler reporting actual `index` and `len` on 64-bit native targets.
-pub fn push_bounds_trap_handler_for(mut out: str, link: str, library: bool, target: LlvmTarget) {
-    let mode = trap_mode_for(library)
+pub fn push_bounds_trap_handler_for(mut out: str, link: str, mode: TrapBodyMode, target: LlvmTarget) {
     push_trap_body(mut out, link, mode, target, TrapBodyKind.Bounds { code: trap_code_1based(BirTrapKind.BoundsCheck) })
 }
 

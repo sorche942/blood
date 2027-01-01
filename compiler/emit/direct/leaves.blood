@@ -96,7 +96,7 @@ priv enum LeafFacts {
 pub struct LeafOwned { memo: blood.Hash, linkage: OwnedLinkage }
 
 /// Whole-program `ParamInout` buffer facts sealed by a closed `Release` link (`RtMode.Program`
-/// or `RtMode.Library`), so a release patch can verify an edited unit preserves the fixed point
+/// or a C library mode), so a release patch can verify an edited unit preserves the fixed point
 /// and replay the exact per-shard masks without reading untouched shards.
 @derive(bind.Pack)
 priv struct LeafBufFacts {
