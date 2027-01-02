@@ -196,12 +196,12 @@ test "closure read params bind an entry cell, forward by value, and reject LendP
         assert ir_apply.contains("store { ptr, ptr } %arg_1, ptr %slot_1, align $align")
 
         let ir_fwd = emit_fn_unit(fixture_unit_input(w, 2, .Off, false)?)?
-        assert ir_fwd.contains("= load { ptr, ptr }, ptr %slot_1, align $align")
+        assert ir_fwd.contains("= load ptr, ptr %slot_1, align $align")
         assert ir_fwd.contains(", { ptr, ptr } %varg_")
 
         // `ByPlace` `Read` `Fn` passed to a `Closure` formal loads `{ ptr, ptr }` from `%arg_1`.
         let ir_fwd_fn = emit_fn_unit(fixture_unit_input(w, 8, .Off, false)?)?
-        assert ir_fwd_fn.contains("= load { ptr, ptr }, ptr %arg_1, align $align")
+        assert ir_fwd_fn.contains("= load ptr, ptr %arg_1, align $align")
         assert ir_fwd_fn.contains(", { ptr, ptr } %varg_")
 
         let ir_fn = emit_fn_unit(fixture_unit_input(w, 6, .Off, false)?)?
@@ -235,6 +235,64 @@ test "closure read params bind an entry cell, forward by value, and reject LendP
     } catch {
         NativeGap.Place(.LendDestination) => true
         other => fail other
+    }
+}
+
+/// A small function that takes a block must cost nothing in a release build, also where it is in
+/// another module and only the linker sees both: `std.ffi.MutPtr.with` is one.
+test "a block passed to another module's function is inlined by full LTO" {
+    let m = closure_abi_fixture()
+    m.functions[1].function.inline_never = false
+    let w = program_bir_wire(m, "x86_64-unknown-linux-gnu")
+    let apply = fixture_unit_input(w, 1, .Off, false)?
+    let caller = fixture_unit_input(w, 3, .Off, false)?
+    let (apply_sym, caller_sym) = (unit_sym_text(apply.self_sym.fn_sym), unit_sym_text(caller.self_sym.fn_sym))
+    let caller_ir = emit_fn_unit(caller)?
+    // The code pointer last, where the block is made and where it is passed on.
+    for start in ["  %fv1_", "  %varg_"] {
+        let ok = false
+        for l in caller_ir.split("\n") {
+            if l.starts_with(start) { ok = l.contains(" = insertvalue { ptr, ptr } %") && l.ends_with(", 0") }
+        }
+        assert ok
+    }
+
+    provide { std.os.Libc, std.sys.SystemFs, std.sys.SystemProcess } {
+        // Any version will do that has an ld.lld.
+        let cc = ir_judge_cc()
+        if cc == "" { cc = ir_judge_env("BLOOD_CC") }
+        if !std.os.linux() || cc == "" { return }
+        let dir = std.os.temp_dir("/tmp", "blood-closure-lto")?
+        defer { std.os.remove_all(dir) ?? () }
+        // Two different blocks, or the linker would know the only one without inlining.
+        let uses = "declare fastcc i64 $caller_sym(i64, i64)\n"
+        uses.push("declare fastcc i64 $apply_sym(i64, { ptr, ptr })\n")
+        uses.push("define internal fastcc i64 @env_add(i64 %x, ptr %env) {\n")
+        uses.push("  %k = load i64, ptr %env, align 8\n  %r = add i64 %x, %k\n  ret i64 %r\n}\n")
+        uses.push("define i64 @run_caller(i64 %x, i64 %k) {\n")
+        uses.push("  %r = call fastcc i64 $caller_sym(i64 %x, i64 %k)\n  ret i64 %r\n}\n")
+        uses.push("define i64 @run_add(i64 %x, ptr %env) {\n")
+        uses.push("  %p0 = insertvalue { ptr, ptr } poison, ptr %env, 1\n")
+        uses.push("  %p1 = insertvalue { ptr, ptr } %p0, ptr @env_add, 0\n")
+        uses.push("  %r = call fastcc i64 $apply_sym(i64 %x, { ptr, ptr } %p1)\n  ret i64 %r\n}\n")
+        shard_test_write("$dir/caller.ll", caller_ir)?
+        shard_test_write("$dir/apply.ll", emit_fn_unit(apply)?)?
+        shard_test_write("$dir/body.ll", emit_fn_unit(fixture_unit_input(w, 0, .Off, false)?)?)?
+        shard_test_write("$dir/uses.ll", uses)?
+        let target = "--target=x86_64-unknown-linux-gnu"
+        let link: Vec<str> = [target.clone(), "-O3", "-flto=full", "-fuse-ld=lld", "-shared", "-nostdlib", "-Wl,--lto-emit-asm"]
+        for name in ["caller", "apply", "body", "uses"] {
+            run_clang_checked(cc, [
+                target.clone(), "-O3", "-flto=full", "-fPIC", "-Wno-override-module", "-c", "$dir/$name.ll", "-o", "$dir/$name.o",
+            ], name)?
+            link.push("$dir/$name.o")
+        }
+        link.push("-o"); link.push("$dir/out.s")
+        run_clang_checked(cc, link, "lto")?
+        // ld.lld has changed where it writes this.
+        let asm = std.sys.Fs.read_text("$dir/out.s.lto.s") catch { _ => std.sys.Fs.read_text("$dir/out.s")? }
+        assert asm.contains("run_caller:") && asm.contains("xorq")
+        assert !asm.contains("qfnthunk_")
     }
 }
 

@@ -1315,7 +1315,8 @@ pub fn push_make_stack_fn(mut out: str, mut fe: FnEmitter, c: FnCtx, m: BirModul
         }
     }
     record_stack_fn_union_env(mut out, fe, dst, env)
-    emit_ir2(mut out, fe, "  %fv0_~n = insertvalue { ptr, ptr } poison, ptr ~0, 0\n  %fv1_~n = insertvalue { ptr, ptr } %fv0_~n, ptr ~1, 1\n", n, thunk, env)
+    // `thunk` goes in last, as in `push_callable_load`.
+    emit_ir2(mut out, fe, "  %fv0_~n = insertvalue { ptr, ptr } poison, ptr ~1, 1\n  %fv1_~n = insertvalue { ptr, ptr } %fv0_~n, ptr ~0, 0\n", n, thunk, env)
     emit_ir1(mut out, fe, "  store { ptr, ptr } %fv1_~n, ptr ~0, align ~p\n", n, reg_cell(fe, dst))
 }
 

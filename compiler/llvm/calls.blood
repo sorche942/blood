@@ -1024,6 +1024,8 @@ priv fn render_by_place_arg(
                         mut e.out, fe, m, mut e.memo.abi, vargr, av, elem_ty, ptr, sa.align,
                     )
                     inst_ir3(mut e.out, fe, "  ~0 = freeze ~1 ~2", varg, llvm_ty, vargr)
+                } else if av is AbiValue.Function {
+                    push_callable_load(mut e.out, fe, n, ptr, sa.align)
                 } else {
                     push_abi_load(
                         mut e.out, fe, m, mut e.memo.abi, varg, av, elem_ty, ptr, sa.align,
@@ -1057,6 +1059,20 @@ priv fn render_by_place_arg(
         }
         _ => fail BodyGap { reason: "invalid by-place ABI" }
     }
+}
+
+/// Loads the `{ code, env }` of a callable from `ptr` into `%varg_<n>`, and inserts `code` last.
+/// LLVM folds an `extractvalue` through the inserted elements, but not into the constant below
+/// them, where `code` inserted first ends up: full LTO, which doesn't simplify between inlining
+/// steps, then learns too late which block a function calls, and leaves it out of line.
+priv fn push_callable_load(mut out: str, fe: FnEmitter, n: u64, ptr: str, align: u64) {
+    let (code, env) = (ir_id("%vargc_", n), ir_id("%varge_", n))
+    let env_p = ir_id("%vargp_", n)
+    push_ir_load(mut out, fe, code, "ptr", ptr, align)
+    inst_ir2(mut out, fe, "  ~0 = getelementptr inbounds { ptr, ptr }, ptr ~1, i32 0, i32 1", env_p, ptr)
+    push_ir_load(mut out, fe, env, "ptr", env_p, align)
+    inst_ir2(mut out, fe, "  ~0 = insertvalue { ptr, ptr } poison, ptr ~1, 1", ir_id("%vargi_", n), env)
+    inst_ir3(mut out, fe, "  ~0 = insertvalue { ptr, ptr } ~1, ptr ~2, 0", ir_id("%varg_", n), ir_id("%vargi_", n), code)
 }
 
 priv fn render_call_trailer(fe: FnEmitter, abi: FnAbi, kind: CallSiteKind, env: Option<ClosureArg>, mut list: str, mut post_freezes: Vec<PostFreeze>) {
